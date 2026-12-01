@@ -30,6 +30,7 @@ public final class SlkTable {
     private final List<Row> _rows = new ArrayList<>();
     private final Map<String, Row> _rowsById = new LinkedHashMap<>();
     private String _lineSeparator = "\r\n";
+    private int _sourceLength;
 
     public final class Row {
         private String[] _cells;
@@ -238,11 +239,11 @@ public final class SlkTable {
         int x = 1;
         int y = 1;
         int length = text.length();
+        table._sourceLength = length;
 
         for (int start = 0; start < length; ) {
             boolean cell = text.startsWith("C;", start);
             String value = null;
-            boolean quoted = false;
             int partStart = start;
             int i = start;
 
@@ -257,8 +258,12 @@ public final class SlkTable {
                             continue;
                         }
                     }
-                    if (c == '"') quoted = !quoted;
-                    if (quoted || (c != ';' && c != '\r' && c != '\n')) continue;
+                    if (c == '"') {
+                        i = endOfQuotedValue(text, i);
+                        if (i < length) continue;
+                        c = '\n';
+                    }
+                    if (c != ';' && c != '\r' && c != '\n') continue;
                 }
 
                 if (cell && i > partStart) {
@@ -281,7 +286,7 @@ public final class SlkTable {
             if (value == null) continue;
             if (lastRow == null || lastY != y) {
                 lastRow = grid.get(y);
-                if (lastRow == null) grid.put(y, lastRow = new String[Math.max(x, 16)]);
+                if (lastRow == null) grid.put(y, lastRow = new String[Math.max(16, Math.max(x, width))]);
                 lastY = y;
             }
 
@@ -299,7 +304,7 @@ public final class SlkTable {
         boolean header = true;
 
         for (String[] cells : grid.values()) {
-            String[] row = Arrays.copyOf(cells, width);
+            String[] row = cells.length == width ? cells : Arrays.copyOf(cells, width);
 
             if (header) {
                 for (String raw : row) table.addColumn(unquote(raw));
@@ -311,6 +316,15 @@ public final class SlkTable {
         }
 
         return table;
+    }
+
+    private static int endOfQuotedValue(String text, int openingQuote) {
+        for (int quote = text.indexOf('"', openingQuote + 1); quote >= 0; quote = text.indexOf('"', quote + 1)) {
+            int escape = quote;
+            while (text.charAt(escape - 1) == '\\') escape--;
+            if ((quote - escape) % 2 == 0) return quote;
+        }
+        return text.length();
     }
 
     @Nonnull
@@ -325,7 +339,8 @@ public final class SlkTable {
 
         for (int x = 0; x < width; x++) cellStarts[x] = "C;X" + (x + 1);
 
-        StringBuilder sb = new StringBuilder();
+        // A parsed table usually writes back near its input size.
+        StringBuilder sb = new StringBuilder(Math.max(16, _sourceLength));
 
         sb.append("ID;PWXL;N;E").append(nl);
         sb.append("B;X").append(width).append(";Y").append(_rows.size() + 1).append(";D0").append(nl);

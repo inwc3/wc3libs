@@ -40,6 +40,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -638,8 +639,7 @@ public class ObjMerger {
         private final Map<String, Set<String>> _idsIgnoringCase = new LinkedHashMap<>();
         private final Map<ObjType, Set<String>> _protectedBases = new EnumMap<>(ObjType.class);
         private final Report _report = new Report();
-        /** Per table, the ids of the rows the game data has, before any are added. */
-        private final Map<String, Set<String>> _gameRows = new LinkedHashMap<>();
+        private final Map<String, Boolean> _baseRequirements = new HashMap<>();
 
         @Nullable
         private SlkTable table(@Nonnull String path) throws IOException {
@@ -649,16 +649,6 @@ public class ObjMerger {
             SlkTable table = bytes == null ? null : SlkTable.parse(bytes);
 
             _tables.put(path, table);
-
-            if (table != null) {
-                Set<String> ids = new LinkedHashSet<>();
-
-                for (SlkTable.Row row : table.getRows()) {
-                    if (row.getId() != null) ids.add(row.getId());
-                }
-
-                _gameRows.put(path, ids);
-            }
 
             return table;
         }
@@ -671,7 +661,8 @@ public class ObjMerger {
                     if (table == null) continue;
 
                     for (SlkTable.Row row : table.getRows()) {
-                        if (row.getId() != null) _takenIds.add(row.getId());
+                        String id = row.getId();
+                        if (id != null) _takenIds.add(id);
                     }
                 }
             }
@@ -689,7 +680,8 @@ public class ObjMerger {
                     if (path.equals(group.getTarget())) _lineSeparators.put(group, file.getLineSeparator());
 
                     for (ProfileFile.Section section : file.getSections().values()) {
-                        sections.computeIfAbsent(section.getId(), ProfileFile.Section::new).putAll(section);
+                        ProfileFile.Section existing = sections.putIfAbsent(section.getId(), section);
+                        if (existing != null) existing.putAll(section);
                     }
                 }
 
@@ -846,19 +838,7 @@ public class ObjMerger {
          */
         private boolean inheritsRequirement(@Nonnull ObjType type, @Nonnull ObjMod.Obj obj, @Nonnull String baseId)
             throws IOException {
-            boolean baseRequires = false;
-
-            for (ProfileGroup group : ProfileGroup.values()) {
-                ProfileFile.Section section = _baseSections.get(group).get(baseId);
-
-                if (section == null) continue;
-
-                for (ProfileFile.Entry entry : section.getEntries().values()) {
-                    if (isRequirementKey(entry.getKey()) && !entry.getRawValue().trim().isEmpty()) baseRequires = true;
-                }
-            }
-
-            if (!baseRequires) return false;
+            if (!_baseRequirements.computeIfAbsent(baseId, this::baseHasRequirement)) return false;
 
             Map<String, MetaField> metaFields = meta(type);
 
@@ -873,6 +853,17 @@ public class ObjMerger {
             }
 
             return true;
+        }
+
+        private boolean baseHasRequirement(@Nonnull String baseId) {
+            for (ProfileGroup group : ProfileGroup.values()) {
+                ProfileFile.Section section = _baseSections.get(group).get(baseId);
+                if (section == null) continue;
+                for (ProfileFile.Entry entry : section.getEntries().values()) {
+                    if (isRequirementKey(entry.getKey()) && !entry.getRawValue().trim().isEmpty()) return true;
+                }
+            }
+            return false;
         }
 
         /** Whether a table holding a row for {@code id} has a column named like the profile key. */
@@ -1244,14 +1235,15 @@ public class ObjMerger {
             if (base != null) {
                 out.write(base);
 
-                String text = new String(base, StandardCharsets.UTF_8);
-
-                if (!text.isEmpty() && !text.endsWith("\n")) out.write(nl.getBytes(StandardCharsets.UTF_8));
+                if (base.length > 0 && base[base.length - 1] != '\n') out.write(nl.getBytes(StandardCharsets.UTF_8));
             }
 
             StringBuilder sb = new StringBuilder();
 
-            for (ProfileFile.Section section : sections) sb.append(nl).append(section.toText(nl));
+            for (ProfileFile.Section section : sections) {
+                sb.append(nl);
+                section.appendText(sb, nl);
+            }
 
             out.write(sb.toString().getBytes(StandardCharsets.UTF_8));
 
