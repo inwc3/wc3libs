@@ -113,9 +113,7 @@ public class Jass {
 	}
 
 	private void read(@Nonnull InputStream inStream) throws IOException {
-		UTF8 reader = new UTF8(inStream, false, true);
-		
-		String input = reader.readAll(false);
+		String input = UTF8.readWithoutBom(inStream);
 
 		CharStream antlrStream = CharStreams.fromString(input);
 		

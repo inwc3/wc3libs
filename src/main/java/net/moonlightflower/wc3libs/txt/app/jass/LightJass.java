@@ -1,23 +1,17 @@
 package net.moonlightflower.wc3libs.txt.app.jass;
 
 import net.moonlightflower.wc3libs.antlr.JassLexer;
-import net.moonlightflower.wc3libs.antlr.JassParser;
-import net.moonlightflower.wc3libs.antlr.LightJassLexer;
 import net.moonlightflower.wc3libs.antlr.LightJassParser;
 import net.moonlightflower.wc3libs.txt.UTF8;
 import org.antlr.v4.runtime.*;
-import org.antlr.v4.runtime.tree.ErrorNode;
-import org.antlr.v4.runtime.tree.ParseTreeListener;
-import org.antlr.v4.runtime.tree.TerminalNode;
+import org.antlr.v4.runtime.atn.PredictionMode;
+import org.antlr.v4.runtime.misc.ParseCancellationException;
 
 import javax.annotation.Nonnull;
 import java.io.*;
 import java.nio.file.Files;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
-import java.util.function.Function;
 
 public class LightJass {
 	public final static File GAME_PATH = new File("war3map.j");
@@ -32,14 +26,29 @@ public class LightJass {
 
 	public LightJassParser.RootContext getRootContext() {
 		if (_rootContext == null) {
-			TokenStream tokenStream = new CommonTokenStream(new ListTokenSource(_tokens));
-
-			LightJassParser parser = new LightJassParser(tokenStream);
-
-			_rootContext = parser.root();
+			_rootContext = parseRoot();
 		}
 
 		return _rootContext;
+	}
+
+	private LightJassParser.RootContext parseRoot() {
+		CommonTokenStream tokenStream = new CommonTokenStream(new ListTokenSource(_tokens));
+		LightJassParser fastParser = new LightJassParser(tokenStream);
+		fastParser.getInterpreter().setPredictionMode(PredictionMode.SLL);
+		fastParser.setErrorHandler(new BailErrorStrategy());
+		fastParser.removeErrorListeners();
+
+		try {
+			LightJassParser.RootContext root = fastParser.root();
+			// The root grammar can accept a prefix without reporting an error.
+			if (fastParser.getCurrentToken().getType() == Token.EOF) return root;
+		} catch (ParseCancellationException ignored) {
+			// Some inputs require full context. Report errors only on that pass.
+		}
+
+		tokenStream.seek(0);
+		return new LightJassParser(tokenStream).root();
 	}
 
 	@Override
@@ -48,54 +57,27 @@ public class LightJass {
 	}
 
 	@Nonnull
-	private static List<Token> cleanDuplicateNewLines(@Nonnull List<Token> tokens) {
+	private static List<Token> stripComments(@Nonnull List<Token> tokens) {
 		List<Token> newTokens = new ArrayList<>();
-
 		boolean inNewlines = false;
 
 		for (Token token : tokens) {
-			if (token.getType() == LightJassLexer.NEW_LINES) {
+			int type = token.getType();
+			if (type == JassLexer.COMMENT_SINGLE) continue;
+
+			if (type == JassLexer.COMMENT_BLOCK || type == JassLexer.NEW_LINES) {
 				if (!inNewlines) {
-					inNewlines = true;
-
-					newTokens.add(token);
+					// A block comment contributes a line break. Consecutive breaks collapse to the first token.
+					newTokens.add(type == JassLexer.COMMENT_BLOCK
+						? CommonTokenFactory.DEFAULT.create(JassLexer.NEW_LINES, "\n")
+						: token);
 				}
+				inNewlines = true;
 			} else {
+				newTokens.add(token);
 				inNewlines = false;
-
-				newTokens.add(token);
 			}
 		}
-
-		return newTokens;
-	}
-
-	@Nonnull
-	private static List<Token> stripComments(@Nonnull List<Token> tokens) {
-		List<Token> newTokens = new ArrayList<>();
-
-		for (Token token : tokens) {
-			if (token.getType() == JassLexer.COMMENT_BLOCK) {
-				String s = token.getText();
-
-				s = s.replaceAll("\r\n", "\n");
-				s = s.replaceAll("\r", "\n");
-
-				s = s.replaceAll("[^\n]", "");
-
-				for (int i = 0; i < s.length() + 1; i++) {
-					Token newToken = new CommonTokenFactory().create(JassLexer.NEW_LINES, "\n");
-
-					newTokens.add(newToken);
-				}
-			} else {
-				newTokens.add(token);
-			}
-		}
-
-		newTokens.removeIf(token -> (token.getType() == JassLexer.COMMENT_SINGLE));
-
-		newTokens = cleanDuplicateNewLines(newTokens);
 
 		return newTokens;
 	}
@@ -121,9 +103,7 @@ public class LightJass {
 	}
 
 	private void read(@Nonnull InputStream inStream) throws IOException {
-		UTF8 reader = new UTF8(inStream, false, true);
-
-		String input = reader.readAll(false);
+		String input = UTF8.readWithoutBom(inStream);
 
 		CharStream antlrStream = CharStreams.fromString(input);
 
@@ -133,9 +113,7 @@ public class LightJass {
 
 		tokenStream.fill();
 
-		List<Token> tokens = new ArrayList<>(tokenStream.getTokens());
-
-		_tokens = stripComments(tokens);
+		_tokens = stripComments(tokenStream.getTokens());
 
 		/*for (Token token : _tokens) {
 			System.out.println(JassLexer.VOCABULARY.getSymbolicName(token.getType()) + " -> " + token.getText());

@@ -1,10 +1,13 @@
 package wc3libs.txt;
 
+import net.moonlightflower.wc3libs.antlr.LightJassParser;
 import net.moonlightflower.wc3libs.bin.app.W3I;
 import net.moonlightflower.wc3libs.port.GameVersion;
 import net.moonlightflower.wc3libs.txt.app.jass.Jass;
 import net.moonlightflower.wc3libs.txt.app.jass.JassScript;
 import net.moonlightflower.wc3libs.txt.app.jass.LightJass;
+import org.antlr.v4.runtime.CommonTokenStream;
+import org.antlr.v4.runtime.ListTokenSource;
 import org.testng.annotations.Test;
 import wc3libs.misc.Wc3LibTest;
 
@@ -12,10 +15,25 @@ import java.io.File;
 import java.io.IOException;
 import java.io.StringWriter;
 
+import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
 
 
 public class JassTest extends Wc3LibTest {
+
+    @Test
+    public void lightParserRetainsTheDefaultParseTreeAndRecovery() {
+        String complete = "\uFEFFfunction sample takes nothing returns nothing\r\n"
+                + "/* Block\r\ncomment */\r// Line comment\ncall target(1 + 2)\r\nendfunction\n";
+        String incomplete = "function sample takes nothing returns nothing\ncall target(1 + )\nendfunction\n";
+        for (String source : new String[]{complete, incomplete}) {
+            LightJass script = new LightJass(source);
+            var reference = new LightJassParser(new CommonTokenStream(new ListTokenSource(script.getTokens())));
+            reference.removeErrorListeners();
+            var expected = reference.root().toStringTree(reference);
+            assertEquals(script.getRootContext().toStringTree(java.util.Arrays.asList(reference.getRuleNames())), expected);
+        }
+    }
 
     @Test()
     public void testRebuild() throws IOException {
