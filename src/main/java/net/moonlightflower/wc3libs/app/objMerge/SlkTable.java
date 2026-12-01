@@ -181,11 +181,11 @@ public final class SlkTable {
             }
         }
 
-        for (Row row : top._rows) {
-            String id = row.getId();
+        for (Map.Entry<String, Row> entry : top._rowsById.entrySet()) {
+            String id = entry.getKey();
+            if (id.isEmpty()) continue;
 
-            if (id == null || id.isEmpty()) continue;
-
+            Row row = entry.getValue();
             Row target = _rowsById.get(id);
 
             if (target == null) {
@@ -227,7 +227,7 @@ public final class SlkTable {
 
         SlkTable table = new SlkTable();
 
-        if (!text.contains("\r\n")) table._lineSeparator = "\n";
+        table._lineSeparator = "\n";
 
         // Rows by y. The game's tables list their cells row by row, so the row
         // of the previous cell is usually the one wanted next.
@@ -240,65 +240,58 @@ public final class SlkTable {
         int length = text.length();
 
         for (int start = 0; start < length; ) {
-            int end = text.indexOf('\n', start);
-            int next;
+            boolean cell = text.startsWith("C;", start);
+            String value = null;
+            boolean quoted = false;
+            int partStart = start;
+            int i = start;
 
-            if (end < 0) {
-                end = length;
-                next = length;
-            } else {
-                next = end + 1;
-
-                if (end > start && text.charAt(end - 1) == '\r') end--;
-            }
-
-            if (end - start >= 2 && text.charAt(start) == 'C' && text.charAt(start + 1) == ';') {
-                String value = null;
-                boolean quoted = false;
-                int partStart = start;
-
-                // The fields are separated by ';', except inside a quoted value.
-                for (int i = start; i <= end; i++) {
-                    if (i < end) {
-                        char c = text.charAt(i);
-
-                        if (c == '"') quoted = !quoted;
-
-                        if (c != ';' || quoted) continue;
-                    }
-
-                    if (i > partStart) {
-                        switch (text.charAt(partStart)) {
-                            case 'X': x = Integer.parseInt(text, partStart + 1, i, 10); break;
-                            case 'Y': y = Integer.parseInt(text, partStart + 1, i, 10); break;
-                            case 'K': value = text.substring(partStart + 1, i); break;
-                            default: break;
+            // Both field and record separators can occur inside quoted values.
+            for (; i <= length; i++) {
+                char c = i == length ? '\n' : text.charAt(i);
+                if (i < length) {
+                    if (c == '\\' && i + 1 < length) {
+                        char escaped = text.charAt(i + 1);
+                        if (escaped == '"' || escaped == '\\') {
+                            i++;
+                            continue;
                         }
                     }
-
-                    partStart = i + 1;
+                    if (c == '"') quoted = !quoted;
+                    if (quoted || (c != ';' && c != '\r' && c != '\n')) continue;
                 }
 
-                if (value != null) {
-                    if (lastRow == null || lastY != y) {
-                        lastRow = grid.get(y);
-
-                        if (lastRow == null) grid.put(y, lastRow = new String[Math.max(x, 16)]);
-
-                        lastY = y;
+                if (cell && i > partStart) {
+                    switch (text.charAt(partStart)) {
+                        case 'X': x = Integer.parseInt(text, partStart + 1, i, 10); break;
+                        case 'Y': y = Integer.parseInt(text, partStart + 1, i, 10); break;
+                        case 'K': value = text.substring(partStart + 1, i); break;
+                        default: break;
                     }
-
-                    if (x > lastRow.length) {
-                        lastRow = Arrays.copyOf(lastRow, Math.max(x, lastRow.length * 2));
-                        grid.put(y, lastRow);
-                    }
-
-                    lastRow[x - 1] = value;
-                    width = Math.max(width, x);
                 }
+                if (c != ';') break;
+                partStart = i + 1;
             }
 
+            int next = i + 1;
+            if (next < length && text.charAt(i) == '\r' && text.charAt(next) == '\n') next++;
+            if (start == 0 && i < length) table._lineSeparator = text.substring(i, next);
             start = next;
+
+            if (value == null) continue;
+            if (lastRow == null || lastY != y) {
+                lastRow = grid.get(y);
+                if (lastRow == null) grid.put(y, lastRow = new String[Math.max(x, 16)]);
+                lastY = y;
+            }
+
+            if (x > lastRow.length) {
+                lastRow = Arrays.copyOf(lastRow, Math.max(x, lastRow.length * 2));
+                grid.put(y, lastRow);
+            }
+
+            lastRow[x - 1] = value;
+            width = Math.max(width, x);
         }
 
         if (grid.isEmpty()) throw new IllegalArgumentException("SYLK file has no cells");

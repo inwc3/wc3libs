@@ -982,6 +982,40 @@ public abstract class ObjMod<ObjType extends ObjMod.Obj> implements Printable {
 	}
 
     public void merge(@Nonnull ObjMod<ObjType> other) {
+        merge(other, Collections.emptySet());
+    }
+
+    /**
+     * Overlays unique records as in {@link #merge(ObjMod)}. When either input has repeated records
+     * for an ID, keep each input record for that ID in order, since there is no unique merge target.
+     */
+    public void mergePreservingRepeatedRecords(@Nonnull ObjMod<ObjType> other) {
+        if (other == this) return;
+        if (!hasRepeatedIds() && !other.hasRepeatedIds()) {
+            merge(other);
+            return;
+        }
+
+        Set<ObjId> repeatedIds = new HashSet<>();
+        collectRepeatedIds(repeatedIds);
+        other.collectRepeatedIds(repeatedIds);
+        merge(other, repeatedIds);
+    }
+
+    public boolean hasRepeatedIds() {
+        return _objsList.size() != _objs.size();
+    }
+
+    private void collectRepeatedIds(Set<ObjId> repeatedIds) {
+        if (!hasRepeatedIds()) return;
+
+        Set<ObjId> seen = new HashSet<>();
+        for (ObjType obj : _objsList) {
+            if (!seen.add(obj.getId())) repeatedIds.add(obj.getId());
+        }
+    }
+
+    private void merge(@Nonnull ObjMod<ObjType> other, Set<ObjId> repeatedIds) {
         if (other == this) return;
         if (other.getFormat().getVersion() > getFormat().getVersion()) {
             setFormat(other.getFormat());
@@ -989,7 +1023,7 @@ public abstract class ObjMod<ObjType extends ObjMod.Obj> implements Printable {
 
         for (ObjType source : other.getObjsList()) {
             ObjType obj = _objs.get(source.getId());
-            if (obj != null) {
+            if (obj != null && !repeatedIds.contains(source.getId())) {
                 int[] otherUnknown = source.getUnknown();
                 if (otherUnknown != null) obj.setUnknown(otherUnknown);
                 source.getMods().forEach(mod -> obj.addMod(mod.copy()));

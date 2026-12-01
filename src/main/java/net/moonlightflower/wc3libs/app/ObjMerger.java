@@ -19,6 +19,8 @@ import net.moonlightflower.wc3libs.dataTypes.War3Num;
 import net.moonlightflower.wc3libs.dataTypes.app.War3Int;
 import net.moonlightflower.wc3libs.port.JMpqPort;
 import net.moonlightflower.wc3libs.port.MpqPort;
+import org.inwc3.jmpq.MpqArchive;
+import org.inwc3.jmpq.MpqOpenOptions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -133,10 +135,10 @@ public class ObjMerger {
 
         ObjMod existing = _objMods.get(type);
 
-        if (existing == null) {
+        if (existing == null || existing.getObjsList().isEmpty()) {
             _objMods.put(type, objMod.copy());
-        } else {
-            existing.merge(objMod);
+        } else if (!objMod.getObjsList().isEmpty()) {
+            existing.mergePreservingRepeatedRecords(objMod);
         }
     }
 
@@ -315,6 +317,8 @@ public class ObjMerger {
 
         /** Applies the result to a map archive in place. */
         public void writeToMap(@Nonnull File mapFile) throws IOException {
+            if (mapFile.isFile() && matchesMap(mapFile)) return;
+
             Path tempDir = Files.createTempDirectory("wc3libs-objmerge");
 
             try {
@@ -340,6 +344,23 @@ public class ObjMerger {
                 try (Stream<Path> paths = Files.walk(tempDir)) {
                     paths.sorted(Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
                 }
+            }
+        }
+
+        private boolean matchesMap(@Nonnull File mapFile) throws IOException {
+            if (_files.isEmpty() && _removedFiles.isEmpty()) return true;
+
+            // Rebuilding an unlisted archive can drop imported assets that it can only serve by name.
+            try (MpqArchive archive = MpqArchive.open(mapFile.toPath(), MpqOpenOptions.warcraft3())) {
+                for (String path : _removedFiles) {
+                    if (!archive.localesOf(path).isEmpty()) return false;
+                }
+                for (Map.Entry<String, byte[]> file : _files.entrySet()) {
+                    var entry = archive.entry(file.getKey(), MpqOpenOptions.NEUTRAL_LOCALE);
+                    if (entry.isEmpty() || entry.get().locale() != MpqOpenOptions.NEUTRAL_LOCALE
+                        || !Arrays.equals(file.getValue(), archive.read(entry.get()))) return false;
+                }
+                return true;
             }
         }
     }
@@ -842,7 +863,10 @@ public class ObjMerger {
             Map<String, MetaField> metaFields = meta(type);
 
             for (ObjMod.Obj.Mod mod : obj.getMods()) {
-                MetaField meta = metaFields.get(mod.getId().toString());
+                String fieldId = mod.getId().toString();
+                if (_ignoredFields.contains(fieldId)) continue;
+
+                MetaField meta = metaFields.get(fieldId);
                 ProfileSlot slot = meta == null ? null : meta.profileSlot(levelOf(mod));
 
                 if (slot != null && isRequirementKey(slot._key)) return false;
@@ -1061,7 +1085,7 @@ public class ObjMerger {
                 return;
             }
 
-            if (hasRepeatedIds(objMod)) {
+            if (objMod.hasRepeatedIds()) {
                 for (ObjMod.Obj obj : objMod.getObjsList()) {
                     _report._skipped.add(new Report.Skipped(type, obj.getId().toString(),
                         "its object file contains repeated ids"));
@@ -1164,10 +1188,6 @@ public class ObjMerger {
             }
         }
 
-        private boolean hasRepeatedIds(ObjMod<?> objMod) {
-            return objMod.getObjsList().size() != objMod.getObjs().size();
-        }
-
         @Nonnull
         private Result exec() throws IOException {
             loadIdsAndProfiles();
@@ -1175,7 +1195,7 @@ public class ObjMerger {
             for (ObjType type : ObjType.values()) _protectedBases.put(type, new LinkedHashSet<>());
 
             for (Map.Entry<ObjType, ObjMod<?>> entry : _objMods.entrySet()) {
-                if (hasRepeatedIds(entry.getValue())) continue;
+                if (entry.getValue().hasRepeatedIds()) continue;
                 for (ObjMod.Obj obj : entry.getValue().getCustomObjs()) {
                     if (skipReason(entry.getKey(), obj) != null && obj.getBaseId() != null) {
                         _protectedBases.get(entry.getKey()).add(obj.getBaseId().toString());
@@ -1187,7 +1207,7 @@ public class ObjMerger {
             // so every copy is taken before any base object is modified.
             for (Map.Entry<ObjType, ObjMod<?>> entry : _objMods.entrySet()) {
                 ObjType type = entry.getKey();
-                if (hasRepeatedIds(entry.getValue())) continue;
+                if (entry.getValue().hasRepeatedIds()) continue;
 
                 for (ObjMod.Obj obj : entry.getValue().getCustomObjs()) {
                     if (skipReason(type, obj) == null) instantiate(type, obj.getId().toString(), obj.getBaseId().toString());
