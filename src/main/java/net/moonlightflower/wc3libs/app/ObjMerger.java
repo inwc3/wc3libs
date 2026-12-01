@@ -606,6 +606,7 @@ public class ObjMerger {
     /** The state of one merge. */
     private final class Run {
         private final Map<String, SlkTable> _tables = new LinkedHashMap<>();
+        private final Map<ObjType, Map<String, MetaField>> _metadata = new EnumMap<>(ObjType.class);
         private final Set<String> _changedTables = new LinkedHashSet<>();
         private final Map<ProfileGroup, Map<String, ProfileFile.Section>> _baseSections = new EnumMap<>(ProfileGroup.class);
         private final Map<ProfileGroup, Map<String, ProfileFile.Section>> _newSections = new EnumMap<>(ProfileGroup.class);
@@ -686,15 +687,21 @@ public class ObjMerger {
 
         @Nonnull
         private Map<String, MetaField> meta(@Nonnull ObjType type) throws IOException {
+            Map<String, MetaField> fields = _metadata.get(type);
+
+            if (fields != null) return fields;
+
             SlkTable table = table(type.getMetaPath());
 
             if (table == null) throw new IOException("game data has no " + type.getMetaPath());
 
-            Map<String, MetaField> fields = new LinkedHashMap<>();
+            fields = new LinkedHashMap<>();
 
             for (SlkTable.Row row : table.getRows()) {
                 if (row.getId() != null) fields.put(row.getId(), new MetaField(row));
             }
+
+            _metadata.put(type, fields);
 
             return fields;
         }
