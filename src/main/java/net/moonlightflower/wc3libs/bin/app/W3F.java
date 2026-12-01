@@ -180,10 +180,10 @@ public class W3F {
 	}
 
 	private void setCampaignBackground(int index, String customPath) {
-		if (index < 0) {
-			setCampaignBackground(new LoadingScreenBackground.CustomBackground(new File(customPath)));
-		} else if (index > 0) {
+		if (index >= 0) {
 			setCampaignBackground(LoadingScreenBackground.PresetBackground.valueOf(index));
+		} else if (!customPath.isEmpty()) {
+			setCampaignBackground(new LoadingScreenBackground.CustomBackground(new File(customPath)));
 		} else {
 			setCampaignBackground(null);
 		}
@@ -330,14 +330,15 @@ public class W3F {
 		}
 	}
 	
-	private UIRace _uiRace;
+	private int _uiRaceIndex = UIRace.HUMAN.getVal();
 	
+	@Nullable
 	public UIRace getUIRace() {
-		return _uiRace;
+		return UIRace.valueOf(_uiRaceIndex);
 	}
 	
-	public void setUIRace(UIRace val) {
-		_uiRace = val;
+	public void setUIRace(@Nullable UIRace val) {
+		_uiRaceIndex = (val == null ? UIRace.HUMAN : val).getVal();
 	}
 	
 	public static class MapEntry {
@@ -615,7 +616,8 @@ public class W3F {
 		setFlags(Flags.valueOf(stream.readInt32("flags")));
 		
 		setCampaignBackground(stream.readInt32("backgroundIndex"), stream.readString("backgroundCustomPath"));
-		setMinimapPath(new File(stream.readString("minimapPath")));
+		String minimapPath = stream.readString("minimapPath");
+		setMinimapPath(minimapPath.isEmpty() ? null : new File(minimapPath));
 		setAmbientSound(stream.readInt32("ambientSoundVal"), stream.readString("ambientSoundPath"));
 
 		TerrainFogType terrainFogType = TerrainFogType.valueOf(stream.readInt32("type"));
@@ -626,7 +628,7 @@ public class W3F {
 
 		if (terrainFogType != null) setTerrainFog(new TerrainFog(terrainFogType, terrainFogZStart, terrainFogZEnd, terrainFogDensity, terrainFogColor));
 		
-		setUIRace(UIRace.valueOf(stream.readInt32("uiRace")));
+		_uiRaceIndex = stream.readInt32("uiRace");
 		
 		int mapsCount = stream.readInt32("mapsCount");
 		
@@ -684,7 +686,7 @@ public class W3F {
 		stream.writeUByte(terrainFogColor != null ? terrainFogColor.getBlue255() : 0);
 		stream.writeUByte(terrainFogColor != null ? terrainFogColor.getAlpha255() : 0);
 
-		stream.writeInt32(getUIRace().getVal());
+		stream.writeInt32(_uiRaceIndex);
 		
 		stream.writeInt32(getMaps().size());
 		

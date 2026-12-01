@@ -16,6 +16,24 @@ import java.nio.file.Path;
 
 public class MacGameVersionFinderTest extends Wc3LibTest {
     @Test
+    public void readsACompactPlistWithoutLoadingItsExternalDtd() throws Exception {
+        Path infoPlist = Files.createTempFile("wc3libs-mac", ".plist");
+        try {
+            Files.writeString(infoPlist, """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <!DOCTYPE plist SYSTEM "missing-local-test.dtd">
+                <plist version="1.0"><dict>
+                    <key>Other</key><dict><key>CFBundleVersion</key><string>9.9</string></dict>
+                    <key>CFBundleVersion</key><string>3.0.1.123</string>
+                </dict></plist>
+                """);
+            Assert.assertEquals(PListGameVersionParser.get(infoPlist.toFile()), new GameVersion("3.0.1.123"));
+        } finally {
+            Files.delete(infoPlist);
+        }
+    }
+
+    @Test
     public void test() throws Exception {
         GameVersion gameVersion = PListGameVersionParser.get(getFile("wc3data/context/Info.plist"));
 

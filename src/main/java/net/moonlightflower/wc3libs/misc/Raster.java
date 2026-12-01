@@ -5,8 +5,7 @@ import net.moonlightflower.wc3libs.dataTypes.app.Coords2DF;
 import net.moonlightflower.wc3libs.dataTypes.app.Coords2DI;
 
 import javax.annotation.Nonnull;
-import javax.annotation.Nullable;
-import java.util.Arrays;
+import java.util.function.BinaryOperator;
 
 public abstract class Raster<T> implements Boundable {
 	private Bounds _bounds;
@@ -53,28 +52,23 @@ public abstract class Raster<T> implements Boundable {
 	public abstract void setSize(int cellsCount);
 	
 	public void setSize(int cellsCount, boolean retainContents) {		
-		if (retainContents) {
-			_cells = Arrays.copyOf(_cells, cellsCount);
-		} else {
-			setSize(cellsCount);
+		T[] previous = _cells;
+		setSize(cellsCount);
+		if (retainContents && previous != null) {
+			System.arraycopy(previous, 0, _cells, 0, java.lang.Math.min(previous.length, cellsCount));
 		}
 	}
 	
 	public void setBounds(@Nonnull Bounds val, boolean retainContents, boolean retainContentsByPos) {
-		setSize(val.getSize().getArea(), retainContents);
-		
-		if (retainContents) {
-			if (retainContentsByPos) {
-				Raster<T> temp = clone();
-				
-				_bounds = val;
-				
-				mergeCellsByPos(temp);
-			} else {
-				_bounds = val;
-			}
-		} else {
-			_bounds = val;
+		T[] previous = _cells;
+		Bounds previousBounds = _bounds;
+		boolean preservePositions = retainContents && retainContentsByPos;
+		setSize(val.getSize().getArea(), retainContents && !preservePositions);
+		_bounds = val;
+
+		if (preservePositions && previous != null) {
+			forEachOverlappingRow(previousBounds, (destination, source, width) ->
+				System.arraycopy(previous, source, _cells, destination, width));
 		}
 	}
 	
@@ -114,10 +108,24 @@ public abstract class Raster<T> implements Boundable {
 
 	@Nonnull
 	public Coords2DI worldToLocalCoords(@Nonnull Coords2DF pos) {
-		int x = (int) ((pos.getX().toFloat() - getCenterX()) / getCellSize() + getWidth() / 2F);
-		int y = (int) ((pos.getY().toFloat() - getCenterY()) / getCellSize() + getHeight() / 2F);
+		int x = (int) java.lang.Math.floor((pos.getX().toFloat() - gridOriginX(_bounds)) / getCellSize());
+		int y = (int) java.lang.Math.floor((pos.getY().toFloat() - gridOriginY(_bounds)) / getCellSize());
 
 		return new Coords2DI(x, y);
+	}
+
+	protected boolean usesLowerLeftOrigin() {
+		return false;
+	}
+
+	private double gridOriginX(Bounds bounds) {
+		double x = bounds.getCenter().getX().toFloat();
+		return usesLowerLeftOrigin() ? x : x - bounds.getSize().getWidth() * (getCellSize() / 2.0);
+	}
+
+	private double gridOriginY(Bounds bounds) {
+		double y = bounds.getCenter().getY().toFloat();
+		return usesLowerLeftOrigin() ? y : y - bounds.getSize().getHeight() * (getCellSize() / 2.0);
 	}
 	
 	public T getByPos(@Nonnull Coords2DF pos) {
@@ -141,29 +149,42 @@ public abstract class Raster<T> implements Boundable {
 	}
 
 	public void mergeCells(@Nonnull Raster<T> other) {
-		for (int i = 0; i < other.size(); i++) {
-			set(i, get(i));
-		}
+		System.arraycopy(other._cells, 0, _cells, 0, other.size());
 	}
 	
 	public void mergeCellsByPos(@Nonnull Raster<T> other, boolean... extra) {
-		Coords2DF center = getCenter();
-		Coords2DF otherCenter = other.getCenter();
-		
-		Size size = getSize();
-		Size otherSize = other.getSize();
-		
-		int minX = (int) ((otherCenter.getX().toFloat() - otherSize.getWidth() / 2F) - (center.getX().toFloat() - size.getWidth() / 2F));
-		int maxX = minX + otherSize.getWidth() - 1;
-		int minY = (int) ((otherCenter.getY().toFloat() - otherSize.getHeight() / 2F) - (center.getY().toFloat() - size.getHeight() / 2F));
-		int maxY = minY + otherSize.getHeight() - 1;
+		mergeOverlap(other, this::mergeCellVal);
+	}
 
-		for (int y = minY; y <= maxY; y++) {
-			for (int x = minX; x <= maxX; x++) {
-				T otherVal = other.get(new Coords2DI(x, y));
-				
-				mergeCell(getIndexByXY(x, y), otherVal);
+	protected void mergeOverlap(@Nonnull Raster<T> other, @Nonnull BinaryOperator<T> merge) {
+		forEachOverlappingRow(other.getBounds(), (destination, source, width) -> {
+			for (int x = 0; x < width; x++) {
+				int index = destination + x;
+				set(index, merge.apply(get(index), other.get(source + x)));
 			}
+		});
+	}
+
+	@FunctionalInterface
+	private interface OverlappingRow {
+		void accept(int destination, int source, int width);
+	}
+
+	private void forEachOverlappingRow(@Nonnull Bounds source, @Nonnull OverlappingRow row) {
+		Size sourceSize = source.getSize();
+		long offsetX = java.lang.Math.round((gridOriginX(source) - gridOriginX(_bounds)) / getCellSize());
+		long offsetY = java.lang.Math.round((gridOriginY(source) - gridOriginY(_bounds)) / getCellSize());
+		if (offsetX <= -sourceSize.getWidth() || offsetX >= getWidth()
+			|| offsetY <= -sourceSize.getHeight() || offsetY >= getHeight()) return;
+		int startX = (int) java.lang.Math.max(0, offsetX);
+		int endX = (int) java.lang.Math.min(getWidth(), offsetX + sourceSize.getWidth());
+		if (startX >= endX) return;
+
+		int startY = (int) java.lang.Math.max(0, offsetY);
+		int endY = (int) java.lang.Math.min(getHeight(), offsetY + sourceSize.getHeight());
+		for (int y = startY; y < endY; y++) {
+			row.accept(getIndexByXY(startX, y), (y - (int) offsetY) * sourceSize.getWidth() + startX - (int) offsetX,
+				endX - startX);
 		}
 	}
 	

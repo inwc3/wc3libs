@@ -1,19 +1,25 @@
 package wc3libs.txt;
 
 import net.moonlightflower.wc3libs.dataTypes.app.FlagsInt;
+import net.moonlightflower.wc3libs.misc.FieldId;
 import net.moonlightflower.wc3libs.txt.TXT;
+import net.moonlightflower.wc3libs.txt.TXTSectionId;
 import net.moonlightflower.wc3libs.txt.app.ui.MiscDataTXT;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.testng.annotations.Test;
 import wc3libs.misc.Wc3LibTest;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
+import static org.testng.Assert.assertEquals;
 import static wc3libs.slk.SLKTest.assertLinesEqual;
 
 public class TxtsTest extends Wc3LibTest {
@@ -58,5 +64,30 @@ public class TxtsTest extends Wc3LibTest {
         }
     }
 
+    @Test
+    public void preservesEmptyValuesAndSlashesInsideQuotedFields() throws Exception {
+        String input = """
+            [Values]//attached section comment
+            Empty=
+            Url="https://example.test/a,b"
+            Items=left,,right,
+            Note="text // belongs to the value" // actual comment
+            Quote=He wrote "ok"
+            Speed=270//attached value comment
+            """;
+        TXT txt = new TXT(new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)));
+        ByteArrayOutputStream rewritten = new ByteArrayOutputStream();
+        txt.write(rewritten);
 
+        for (TXT version : List.of(txt, new TXT(new ByteArrayInputStream(rewritten.toByteArray())))) {
+            TXT.Section section = version.getSection(TXTSectionId.valueOf("Values"));
+            assertEquals(section.getField(FieldId.valueOf("Empty")).get().toString(), "");
+            assertEquals(section.getField(FieldId.valueOf("Url")).get().toString(), "https://example.test/a,b");
+            assertEquals(section.getField(FieldId.valueOf("Items")).getVals().stream().map(Object::toString).toList(),
+                List.of("left", "", "right", ""));
+            assertEquals(section.getField(FieldId.valueOf("Note")).get().toString(), "text // belongs to the value");
+            assertEquals(section.getField(FieldId.valueOf("Quote")).get().toString(), "He wrote \"ok\"");
+            assertEquals(section.getField(FieldId.valueOf("Speed")).get().toString(), "270");
+        }
+    }
 }

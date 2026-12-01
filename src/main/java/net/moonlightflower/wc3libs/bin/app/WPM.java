@@ -79,13 +79,7 @@ public class WPM extends Raster<FlagsInt> {
 	
 	@Override
 	public WPM clone() {
-		PathMap pathMap = _pathMap;
-		
-		WPM other = pathMap.getBounds() != null ? new WPM(pathMap.getBounds()) : new WPM();
-		
-		other.getPathMap().mergeCells(pathMap);
-		
-		return other;
+		return new WPM(_pathMap);
 	}
 	
 	public static class EncodingFormat extends Format<EncodingFormat.Enum> {

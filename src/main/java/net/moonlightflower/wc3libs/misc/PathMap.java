@@ -12,6 +12,7 @@ import net.moonlightflower.wc3libs.misc.image.Wc3RasterImg;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.awt.image.BufferedImage;
+import java.util.Arrays;
 
 public class PathMap extends Raster<Integer> {
 	public static class PathingInt extends FlagsInt {
@@ -95,7 +96,7 @@ public class PathMap extends Raster<Integer> {
 	@Override
 	public void setSize(int cellsCount) {
 		_cells = new Integer[cellsCount];
-		
+		Arrays.fill(_cells, 0);
 	}
 	
 	@Override
@@ -141,10 +142,7 @@ public class PathMap extends Raster<Integer> {
 	
 	@Override
 	public Coords2DI worldToLocalCoords(@Nonnull Coords2DF pos) {
-		int x = ((int) (pos.getX().toFloat() - getCenterX())) / CELL_SIZE + getWidth() / 2;
-		int y = ((int) (pos.getY().toFloat() - getCenterY())) / CELL_SIZE + getHeight() / 2;
-
-		return new Coords2DI(x, y);
+		return super.worldToLocalCoords(pos);
 	}
 	
 	@Override
@@ -169,34 +167,11 @@ public class PathMap extends Raster<Integer> {
 	}
 	
 	public void mergeCells(@Nonnull PathMap other) {
-		for (int i = 0; i < other.size(); i++) {
-			set(i, get(i));
-		}
+		super.mergeCells(other);
 	}
 	
 	public void mergeCellsByPos(@Nonnull PathMap other, boolean additive) {
-		Coords2DF center = getCenter();
-		Coords2DF otherCenter = other.getCenter();
-		
-		Size size = getSize();
-		Size otherSize = other.getSize();
-		
-		int minX = (int) ((otherCenter.getX().toFloat() - otherSize.getWidth() / 2) - (center.getX().toFloat() - size.getWidth() / 2));
-		int maxX = minX + otherSize.getWidth() - 1;
-		int minY = (int) ((otherCenter.getY().toFloat() - otherSize.getHeight() / 2) - (center.getY().toFloat() - size.getHeight() / 2));
-		int maxY = minY + otherSize.getHeight() - 1;
-
-		for (int y = minY; y <= maxY; y++) {
-			for (int x = minX; x <= maxX; x++) {
-				Coords2DI coords = new Coords2DI(x, y);
-
-				if (additive) {
-					set(coords, get(coords) & other.get(coords));
-				} else {
-					set(coords, other.get(coords));
-				}
-			}
-		}
+		mergeOverlap(other, additive ? this::mergeCellVal : (oldValue, newValue) -> newValue);
 	}
 	
 	@Override

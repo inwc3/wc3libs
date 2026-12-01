@@ -27,10 +27,16 @@ public class W3E extends Raster<W3E.Tile> implements Boundable {
 	public int getCellSize() {
 		return CELL_SIZE;
 	}
+
+	@Override
+	protected boolean usesLowerLeftOrigin() {
+		return true;
+	}
 	
 	@Override
 	public void setSize(int cellsCount) {
 		_cells = new Tile[cellsCount];
+		for (int i = 0; i < cellsCount; i++) _cells[i] = new Tile();
 	}
 	
 	@Override
@@ -78,7 +84,7 @@ public class W3E extends Raster<W3E.Tile> implements Boundable {
 		_cliffTiles.put(index, val);
 	}
 	
-	public static class Tile implements Printable {
+	public static class Tile implements Printable, Cloneable {
 		public final static int GROUND_ZERO = 0x2000;
 		public final static float WATER_ZERO = 89.6F;
 		public final static int CLIFF_HEIGHT = 0x200;
@@ -462,6 +468,14 @@ public class W3E extends Raster<W3E.Tile> implements Boundable {
 		
 		public Tile() {
 		}
+
+		private Tile copy() {
+			try {
+				return (Tile) super.clone();
+			} catch (CloneNotSupportedException e) {
+				throw new AssertionError(e);
+			}
+		}
 	}
 	
 	public static class EncodingFormat extends Format<EncodingFormat.Enum> {
@@ -692,7 +706,7 @@ public class W3E extends Raster<W3E.Tile> implements Boundable {
 
 			for (int y = 0; y < height; y++) {
 				for (int x = 0; x < width; x++) {
-					_w3e.set(new Coords2DI(x, y), new Tile(new Tile.Reader(stream, EncodingFormat.W3E_0xB)));
+					new Tile.Reader(stream, EncodingFormat.W3E_0xB).exec(_w3e.get(_w3e.getIndexByXY(x, y)));
 				}
 			}
 
@@ -732,7 +746,7 @@ public class W3E extends Raster<W3E.Tile> implements Boundable {
 
 			for (int y = 0; y < height; y++) {
 				for (int x = 0; x < width; x++) {
-					_w3e.set(new Coords2DI(x, y), new Tile(new Tile.Reader(stream, EncodingFormat.W3E_0xC)));
+					new Tile.Reader(stream, EncodingFormat.W3E_0xC).exec(_w3e.get(_w3e.getIndexByXY(x, y)));
 				}
 			}
 
@@ -774,9 +788,15 @@ public class W3E extends Raster<W3E.Tile> implements Boundable {
 	@Nonnull
 	@Override
 	public W3E clone() {
-		W3E other = (getBounds() == null) ? new W3E(new Bounds(0, 0, 0, 0)) : new W3E(getBounds());
-		
-		other.mergeCells(this);
+		W3E other = new W3E(getBounds());
+		other._tileset = _tileset;
+		other._customTilesetFlag = _customTilesetFlag;
+		other._groundTiles.putAll(_groundTiles);
+		other._cliffTiles.putAll(_cliffTiles);
+		for (int i = 0; i < size(); i++) {
+			Tile tile = get(i);
+			other.set(i, tile == null ? null : tile.copy());
+		}
 		other._format = _format;
 		
 		return other;

@@ -20,7 +20,7 @@ import java.util.Map;
  * gamecache file (uncompressed)
  */
 public class W3VUncompressed {
-    protected EncodingFormat _format;
+    protected EncodingFormat _format = EncodingFormat.W3V_0xFF;
 
     public EncodingFormat getFormat() {
         return _format;
@@ -1016,31 +1016,26 @@ public class W3VUncompressed {
 	}
 
 	public void read_0x0(Wc3BinInputStream stream) throws BinInputStream.StreamException {
-		int version = stream.readInt32("version");
-
-		stream.checkFormatVersion(EncodingFormat.W3V_0x0.getVersion(), version);
-
-        _format = EncodingFormat.valueOf(version);
-
-		int gameCachesCount = stream.readInt32("gameCachesCount");
-
-		for (int i = 0; i < gameCachesCount; i++) {
-			_gameCaches.add(new GameCache(stream, EncodingFormat.W3V_0x0));
-		}
+		readVersion(stream, EncodingFormat.W3V_0x0);
 	}
 
     public void read_0xFF(Wc3BinInputStream stream) throws BinInputStream.StreamException {
+        readVersion(stream, EncodingFormat.W3V_0xFF);
+    }
+
+    private void readVersion(Wc3BinInputStream stream, EncodingFormat format) throws BinInputStream.StreamException {
         int version = stream.readInt32("version");
-
-        stream.checkFormatVersion(EncodingFormat.W3V_0xFF.getVersion(), version);
-
-        _format = EncodingFormat.valueOf(version);
-
+        stream.checkFormatVersion(format.getVersion(), version);
         int gameCachesCount = stream.readInt32("gameCachesCount");
+        if (gameCachesCount < 0) throw new BinInputStream.StreamException(stream, "negative game cache count");
 
+        List<GameCache> caches = new ArrayList<>();
         for (int i = 0; i < gameCachesCount; i++) {
-            _gameCaches.add(new GameCache(stream, EncodingFormat.W3V_0xFF));
+            caches.add(new GameCache(stream, format));
         }
+        _format = format;
+        _gameCaches.clear();
+        _gameCaches.addAll(caches);
     }
 
 	public void write_0x0(Wc3BinOutputStream stream) throws BinStream.StreamException {
@@ -1079,13 +1074,19 @@ public class W3VUncompressed {
     }
 
 	private void read_as_defined(Wc3BinInputStream stream) throws BinInputStream.StreamException {
+		readUncompressed(stream);
+	}
+
+	protected final void readUncompressed(Wc3BinInputStream stream) throws BinInputStream.StreamException {
+		long start = stream.getPos();
 		int version = stream.readInt32();
+		stream.setPos(start);
 
-        EncodingFormat format = EncodingFormat.valueOf(version);
-
-        if (format == null) throw new IllegalArgumentException("unknown format " + version);
-
-		read(stream, format);
+		EncodingFormat format = EncodingFormat.valueOf(version);
+		if (format != EncodingFormat.W3V_0x0 && format != EncodingFormat.W3V_0xFF) {
+			throw new BinInputStream.StreamException(stream, "unknown game cache format " + version);
+		}
+		readVersion(stream, format);
 	}
 
 	public void read(Wc3BinInputStream stream, EncodingFormat format) throws BinInputStream.StreamException {

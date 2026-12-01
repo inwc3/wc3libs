@@ -8,13 +8,19 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Vector;
@@ -103,38 +109,53 @@ public class JMpqPort extends MpqPort {
 		 * content is read from it lazily, and written once it is closed,
 		 * because the source is the file being replaced.
 		 */
-		private void commitOne(@Nonnull File mpqFile) throws IOException {
-			Path path = mpqFile.toPath();
+		private void commitOne(@Nonnull File mpqFile, @Nonnull List<FileImport> imports) throws IOException {
+			Path path = mpqFile.toPath().toAbsolutePath();
+			boolean existing = !Files.notExists(path, LinkOption.NOFOLLOW_LINKS);
+			if (imports.isEmpty() && Files.isRegularFile(path)) return;
+			if (existing) {
+				path = path.toRealPath();
+				if (!Files.isWritable(path)) throw new AccessDeniedException(path.toString());
+			}
 
-			byte[] image = Files.exists(path) ? rebuild(path) : create();
+			byte[] image = existing ? rebuild(path, imports) : create(imports);
+			Path staged = Files.createTempFile(path.getParent(), ".wc3libs-mpq-", ".tmp");
 
-			Files.write(path, image);
+			try {
+				Files.write(staged, image);
+				if (existing && Files.getFileAttributeView(path, PosixFileAttributeView.class) != null) {
+					Files.setPosixFilePermissions(staged, Files.getPosixFilePermissions(path));
+				}
+				Files.move(staged, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+			} finally {
+				Files.deleteIfExists(staged);
+			}
 		}
 
 		@Nonnull
-		private byte[] rebuild(@Nonnull Path path) throws IOException {
+		private byte[] rebuild(@Nonnull Path path, @Nonnull List<FileImport> imports) throws IOException {
 			try (MpqArchive archive = MpqArchive.open(path, readOptions())) {
 				MpqArchiveWriter writer = MpqArchiveWriter.from(archive, writeOptions());
 
 				recoverUnnamedFiles(archive, writer);
 
-				apply(writer);
+				apply(writer, imports);
 
 				return writer.toByteArray();
 			}
 		}
 
 		@Nonnull
-		private byte[] create() throws IOException {
+		private byte[] create(@Nonnull List<FileImport> imports) throws IOException {
 			MpqArchiveWriter writer = MpqArchiveWriter.create(writeOptions());
 
-			apply(writer);
+			apply(writer, imports);
 
 			return writer.toByteArray();
 		}
 
-		private void apply(@Nonnull MpqArchiveWriter writer) {
-			for (FileImport fileImport : getFiles()) {
+		private void apply(@Nonnull MpqArchiveWriter writer, @Nonnull List<FileImport> imports) {
+			for (FileImport fileImport : imports) {
 				// Naming here is inherited and reads backwards: getInFile() is
 				// the path inside the archive, getOutFile() the local file to
 				// take the bytes from, or null to delete.
@@ -177,9 +198,10 @@ public class JMpqPort extends MpqPort {
 
 		@Override
 		public void commit(@Nonnull Vector<File> mpqFiles) throws PortException {
+			List<FileImport> imports = getFiles();
 			try {
 				for (File mpqFile : mpqFiles) {
-					commitOne(mpqFile);
+					commitOne(mpqFile, imports);
 				}
 			} catch (IOException e) {
 				throw new PortException(e);
@@ -221,7 +243,8 @@ public class JMpqPort extends MpqPort {
 		/** Where one export's bytes come from, for a given volume. */
 		@FunctionalInterface
 		private interface Source {
-			@Nonnull
+			/** @return bytes from this volume, or null if the requested file is absent */
+			@Nullable
 			byte[] read(@Nonnull File inFile) throws IOException;
 		}
 
@@ -247,19 +270,14 @@ public class JMpqPort extends MpqPort {
 			for (FileExport fileExport : exports) {
 				File inFile = resolve.apply(fileExport);
 
-				byte[] bytes;
-
-				try {
-					bytes = source.read(inFile);
-				} catch (IOException e) {
-					log.debug("{} does not have {}", volume, fileExport.getInFile(), e);
-
+				byte[] bytes = source.read(inFile);
+				if (bytes == null) {
+					log.debug("{} does not have {}", volume, fileExport.getInFile());
 					failed.add(fileExport);
-
 					continue;
 				}
 
-				deliver(volume, fileExport, inFile, bytes, result);
+				deliver(volume, fileExport, bytes, result);
 			}
 
 			return failed;
@@ -274,6 +292,8 @@ public class JMpqPort extends MpqPort {
 				inFile -> {
 					try (InputStream inStream = openResource(inFile)) {
 						return inStream.readAllBytes();
+					} catch (FileNotFoundException e) {
+						return null;
 					}
 				});
 		}
@@ -283,8 +303,14 @@ public class JMpqPort extends MpqPort {
 											   @Nonnull List<FileExport> exports,
 											   @Nonnull Result result) throws IOException {
 			return exportEach(dir, exports, result,
-				fileExport -> new File(dir, fileExport.getInFile().toString()),
-				inFile -> Files.readAllBytes(inFile.toPath()));
+				fileExport -> new File(dir, fileExport.getInFile().toString().replace('\\', File.separatorChar)),
+				inFile -> {
+					try {
+						return Files.readAllBytes(inFile.toPath());
+					} catch (NoSuchFileException e) {
+						return null;
+					}
+				});
 		}
 
 		@Nonnull
@@ -294,7 +320,10 @@ public class JMpqPort extends MpqPort {
 			try (MpqArchive archive = MpqArchive.open(mpqFile.toPath(), readOptions())) {
 				return exportEach(mpqFile, exports, result,
 					FileExport::getInFile,
-					inFile -> archive.read(inFile.toString()));
+					inFile -> {
+						var entry = archive.entry(inFile.toString());
+						return entry.isPresent() ? archive.read(entry.get()) : null;
+					});
 			}
 		}
 
@@ -304,7 +333,6 @@ public class JMpqPort extends MpqPort {
 		 */
 		private void deliver(@Nonnull File mpqFile,
 							 @Nonnull FileExport fileExport,
-							 @Nonnull File inFile,
 							 @Nonnull byte[] bytes,
 							 @Nonnull Result result) throws IOException {
 			File outFile = fileExport.getOutFile();
@@ -316,7 +344,7 @@ public class JMpqPort extends MpqPort {
 					outStream.write(bytes);
 				}
 
-				result.addExport(mpqFile, new FileExport(inFile, outFile, false));
+				result.addExport(mpqFile, fileExport);
 
 				return;
 			}
@@ -331,7 +359,7 @@ public class JMpqPort extends MpqPort {
 				outStream.flush();
 			}
 
-			result.addExport(mpqFile, new FileExport(inFile, outStream), bytes);
+			result.addExport(mpqFile, fileExport, bytes);
 		}
 
 		@Nonnull

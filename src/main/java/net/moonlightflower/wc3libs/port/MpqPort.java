@@ -11,20 +11,6 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 public abstract class MpqPort {
-	private final static File workDir = new File(Orient.getExecDir(), Orient.getExecPath().getName() + "_work");
-
-	private final static File classWorkDir = new File(workDir, Orient.localClassPath().toString());
-
-	private final static File tempDir = new File(classWorkDir, "temp");
-
-	private final static File importDir = new File(tempDir, "import");
-
-	private final static File importFilesDir = new File(importDir, "files");
-
-	private final static File exportDir = new File(tempDir, "export");
-
-	private final static File exportFilesDir = new File(exportDir, "files");
-
 	public static class ResourceFile extends File {
 		public ResourceFile(@Nonnull String pathname) {
 			super(pathname);
@@ -145,10 +131,12 @@ public abstract class MpqPort {
 					return _mpqFile;
 				}
 
-				private byte[] _outBytes = null;
+				private final byte[] _outBytes;
+				private File _materializedFile;
 
+				@Nullable
 				public byte[] getOutBytes() {
-					return Arrays.copyOf(_outBytes, _outBytes.length);
+					return _outBytes == null ? null : Arrays.copyOf(_outBytes, _outBytes.length);
 				}
 
 				private Segment(@Nonnull File mpqFile, @Nonnull FileExport fileExport, byte[] outBytes) {
@@ -158,8 +146,30 @@ public abstract class MpqPort {
 				}
 
 				private Segment(@Nonnull File mpqFile, @Nonnull FileExport fileExport) {
-					_fileExport = fileExport;
-					_mpqFile = mpqFile;
+					this(mpqFile, fileExport, null);
+				}
+
+				private synchronized File getFile() throws IOException {
+					File outFile = _fileExport.getOutFile();
+					if (outFile != null) return outFile;
+					if (_outBytes == null) throw new NoSuchFileException(_fileExport.getInFile().toString());
+					if (_materializedFile != null && _materializedFile.isFile()) return _materializedFile;
+
+					String basename = new File(_fileExport.getInFile().toString().replace('\\', '/')).getName();
+					var path = Files.createTempFile("wc3libs-mpq-", "-" + basename);
+					try {
+						Files.write(path, _outBytes);
+					} catch (IOException e) {
+						try {
+							Files.deleteIfExists(path);
+						} catch (IOException cleanupFailure) {
+							e.addSuppressed(cleanupFailure);
+						}
+						throw e;
+					}
+					_materializedFile = path.toFile();
+					_materializedFile.deleteOnExit();
+					return _materializedFile;
 				}
 			}
 
@@ -176,25 +186,7 @@ public abstract class MpqPort {
 
 				if (segment == null) throw new NoSuchFileException(String.format("noSuchFile: %s", inFile.toString()));
 
-				File outFile = segment.getExport().getOutFile();
-
-				if (outFile != null) {
-					return outFile;
-				}
-
-				outFile = new File(exportFilesDir, inFile.getName());
-
-				outFile.getParentFile().mkdirs();
-
-				FileOutputStream writer = new FileOutputStream(outFile);
-
-				byte[] outBytes = segment.getOutBytes();
-
-				writer.write(outBytes, 0, outBytes.length);
-
-				writer.close();
-
-				return outFile;
+				return segment.getFile();
 			}
 
 			@Nullable

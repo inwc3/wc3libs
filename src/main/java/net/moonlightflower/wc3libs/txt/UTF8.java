@@ -2,7 +2,6 @@ package net.moonlightflower.wc3libs.txt;
 
 import javax.annotation.Nonnull;
 import java.io.*;
-import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -55,70 +54,19 @@ public class UTF8 {
 		return sb.toString();
 	}
 
-	private List<String> readLines(String s, boolean includeLineEnding) throws IOException {
+	private List<String> readLines(String s, boolean includeLineEnding) {
 		List<String> ret = new ArrayList<>();
-		int pos = 0;
+		int start = 0;
+		for (int i = 0; i < s.length(); i++) {
+			char c = s.charAt(i);
+			if (c != '\r' && c != '\n') continue;
 
-		int endPos = pos;
-
-		if (s.length() == 0) return ret;
-
-		while (true) {
-			if (s.charAt(endPos) == '\n') {
-				if (includeLineEnding) {
-					ret.add(s.substring(pos, endPos + 1));
-				} else {
-					ret.add(s.substring(pos, endPos));
-				}
-
-				pos = endPos + 1;
-
-				endPos = pos;
-			} else if (pos + 2 < s.length() && s.substring(pos, pos + 2).equals("\r\n")) {
-				if (includeLineEnding) {
-					endPos += 1;
-
-					ret.add(s.substring(pos, endPos + 1));
-				} else {
-					ret.add(s.substring(pos, endPos));
-
-					endPos += 1;
-				}
-
-				pos = endPos + 1;
-
-				endPos = pos;
-			} else if (s.charAt(pos) == '\r') {
-				if (includeLineEnding) {
-					ret.add(s.substring(pos, endPos + 1));
-				} else {
-					ret.add(s.substring(pos, endPos));
-				}
-
-				pos = endPos + 1;
-
-				endPos = pos;
-			} else {
-				endPos++;
-			}
-
-			if (endPos > s.length() - 1) {
-				if (pos != endPos) ret.add(s.substring(pos, s.length()));
-
-				break;
-			}
+			int contentEnd = i;
+			if (c == '\r' && i + 1 < s.length() && s.charAt(i + 1) == '\n') i++;
+			ret.add(s.substring(start, includeLineEnding ? i + 1 : contentEnd));
+			start = i + 1;
 		}
-
-		/*for (String line : ret) {
-			System.out.print("line: ");
-
-			for (byte b : line.getBytes()) {
-				System.out.print(b + " ");
-			}
-
-			System.out.println();
-		}*/
-
+		if (start < s.length()) ret.add(s.substring(start));
 		return ret;
 	}
 

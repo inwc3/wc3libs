@@ -64,7 +64,7 @@ public class Wc3RasterImg extends Wc3Img {
 
 		@Override
 		public Raster<Color> clone() {
-			Raster<Color> other = new Rastered();
+			Raster<Color> other = new Rastered(getBounds());
 			
 			other.mergeCells(this);
 			
@@ -76,13 +76,20 @@ public class Wc3RasterImg extends Wc3Img {
 			return 1;
 		}
 		
-		private Rastered() {
-			super(new Bounds(0, 0, 0, 0));
+		private Rastered(Bounds bounds) {
+			super(bounds);
+			setBounds(bounds, false, false);
 		}
 	}
 	
 	public Raster<Color> toRaster() {
-		return new Rastered();
+		Raster<Color> raster = new Rastered(new Bounds(new Size(getWidth(), getHeight())));
+		for (int y = 0; y < getHeight(); y++) {
+			for (int x = 0; x < getWidth(); x++) {
+				raster.set(raster.getIndexByXY(x, y), new Color(_bufImg.getRGB(x, y), true));
+			}
+		}
+		return raster;
 	}
 	
 	public interface RasterConverter<valType> {

@@ -7,6 +7,7 @@ import net.moonlightflower.wc3libs.misc.image.Wc3RasterImg;
 
 import javax.annotation.Nonnull;
 import java.awt.image.BufferedImage;
+import java.util.Arrays;
 
 public class ShadowMap extends Raster<Boolean> {
 	public final static int CELL_SIZE = 32;
@@ -19,6 +20,7 @@ public class ShadowMap extends Raster<Boolean> {
 	@Override
 	public void setSize(int cellsCount) {
 		_cells = new Boolean[cellsCount];
+		Arrays.fill(_cells, false);
 	}
 
 	@Override

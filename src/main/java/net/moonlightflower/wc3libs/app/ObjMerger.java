@@ -1054,6 +1054,15 @@ public class ObjMerger {
                 return;
             }
 
+            if (hasRepeatedIds(objMod)) {
+                for (ObjMod.Obj obj : objMod.getObjsList()) {
+                    _report._skipped.add(new Report.Skipped(type, obj.getId().toString(),
+                        "its object file contains repeated ids"));
+                }
+                files.put(type.getObjModPath().toString(), objModBytes(objMod));
+                return;
+            }
+
             Map<String, MetaField> metaFields = meta(type);
             ObjMod residual = ObjMod.create(type.getObjModClass());
 
@@ -1148,6 +1157,10 @@ public class ObjMerger {
             }
         }
 
+        private boolean hasRepeatedIds(ObjMod<?> objMod) {
+            return objMod.getObjsList().size() != objMod.getObjs().size();
+        }
+
         @Nonnull
         private Result exec() throws IOException {
             loadIdsAndProfiles();
@@ -1155,6 +1168,7 @@ public class ObjMerger {
             for (ObjType type : ObjType.values()) _protectedBases.put(type, new LinkedHashSet<>());
 
             for (Map.Entry<ObjType, ObjMod<?>> entry : _objMods.entrySet()) {
+                if (hasRepeatedIds(entry.getValue())) continue;
                 for (ObjMod.Obj obj : entry.getValue().getCustomObjs()) {
                     if (skipReason(entry.getKey(), obj) != null && obj.getBaseId() != null) {
                         _protectedBases.get(entry.getKey()).add(obj.getBaseId().toString());
@@ -1166,6 +1180,7 @@ public class ObjMerger {
             // so every copy is taken before any base object is modified.
             for (Map.Entry<ObjType, ObjMod<?>> entry : _objMods.entrySet()) {
                 ObjType type = entry.getKey();
+                if (hasRepeatedIds(entry.getValue())) continue;
 
                 for (ObjMod.Obj obj : entry.getValue().getCustomObjs()) {
                     if (skipReason(type, obj) == null) instantiate(type, obj.getId().toString(), obj.getBaseId().toString());
