@@ -335,14 +335,13 @@ public abstract class SLK<Self extends SLK<Self, ObjIdType, ObjType>, ObjIdType 
                 if (valS.startsWith("\"") && valS.endsWith("\"")) {
                     _val = War3String.valueOf(valS.substring(1, s.length() - 2));
                 } else {
-                    try {
-                        _val = War3Int.valueOf(Integer.parseInt(valS));
-                    } catch (NumberFormatException ignored) {
-                        try {
-                            _val = War3Real.valueOf(Float.parseFloat(valS));
-                        } catch (NumberFormatException ignored2) {
-                            _val = War3String.valueOf(valS);
-                        }
+                    Number number = parseNumber(valS);
+                    if (number instanceof Integer integer) {
+                        _val = War3Int.valueOf(integer);
+                    } else if (number instanceof Float real) {
+                        _val = War3Real.valueOf(real);
+                    } else {
+                        _val = War3String.valueOf(valS);
                     }
                 }
             } else {
@@ -352,43 +351,60 @@ public abstract class SLK<Self extends SLK<Self, ObjIdType, ObjType>, ObjIdType 
         }
     }
 
+    @Nullable
+    private static Number parseNumber(String text) {
+        int start = 0;
+        // Float parsing permits the same leading whitespace as String.trim().
+        while (start < text.length() && text.charAt(start) <= ' ') start++;
+        if (start < text.length() && (text.charAt(start) == '+' || text.charAt(start) == '-')) start++;
+        if (start == text.length()) return null;
+
+        char first = text.charAt(start);
+        // Ordinary names and paths should not create a stack trace just to be classified as text.
+        if (Character.digit(first, 10) < 0 && first != '.' &&
+            !text.startsWith("NaN", start) && !text.startsWith("Infinity", start)) return null;
+
+        try {
+            return Integer.valueOf(text);
+        } catch (NumberFormatException ignored) {
+            try {
+                return Float.valueOf(text);
+            } catch (NumberFormatException ignoredFloat) {
+                return null;
+            }
+        }
+    }
+
     public void read(@Nonnull File file, boolean onlyHeader) throws IOException {
-        InputStream inStream = Files.newInputStream(file.toPath());
-
-        UTF8 reader = new UTF8(inStream, false, true);
-
-        String input = reader.readAll(false);
-
-        inStream.close();
+        String input;
+        try (InputStream inStream = Files.newInputStream(file.toPath())) {
+            input = UTF8.readWithoutBom(inStream);
+        }
 
         CharStream antlrStream = CharStreams.fromString(input);
 
         Lexer lexer = new SLKLexer(antlrStream);
 
         CommonTokenStream tokenStream = new CommonTokenStream(lexer);
-
         tokenStream.fill();
 
-        List<Token> tokens = tokenStream.getTokens();
-
-        SLKParser parser = new SLKParser(new CommonTokenStream(new ListTokenSource(tokens)));
+        SLKParser parser = new SLKParser(tokenStream);
 
         SLKParser.RootContext rootContext = parser.root();
+        List<SLKParser.RecordContext> records = rootContext.record();
 
         boolean foundB = false;
 
         int maxX = 0;
         int maxY = 0;
 
-        //System.out.println(tokens);
-
-        for (SLKParser.RecordContext record : rootContext.record()) {
+        for (SLKParser.RecordContext record : records) {
             if (record.type.getText().equals("B")) {
                 int x = 0;
                 int y = 0;
 
                 for (SLKParser.RecordPartContext part : record.recordPart()) {
-                    RecordPart partData = new RecordPart(part.getText());
+                    RecordPart partData = new RecordPart(part.RECORD_PART().getText());
 
                     if (partData._attr.equals("X")) {
                         if (partData._val instanceof War3Int) {
@@ -416,14 +432,14 @@ public abstract class SLK<Self extends SLK<Self, ObjIdType, ObjType>, ObjIdType 
         int curX = 0;
         int curY = 0;
         //System.out.println("size " + rootContext.record().size());
-        for (SLKParser.RecordContext record : rootContext.record()) {
+        for (SLKParser.RecordContext record : records) {
             if (record.type.getText().equals("C")) {
                 int x = curX;
                 int y = curY;
                 DataType val = null;
 
                 for (SLKParser.RecordPartContext part : record.recordPart()) {
-                    RecordPart partData = new RecordPart(part.getText());
+                    RecordPart partData = new RecordPart(part.RECORD_PART().getText());
 
                     if (partData._attr.equals("X") && partData._val instanceof War3Int) {
                         x = ((War3Int) partData._val).toInt() - 1;
@@ -502,38 +518,12 @@ public abstract class SLK<Self extends SLK<Self, ObjIdType, ObjType>, ObjIdType 
         private Object formatVal(@Nullable Object val) {
             if (val == null) return null;
 
-            try {
-                return Integer.parseInt(val.toString());
-            } catch (NumberFormatException ignored) {
-            }
-            try {
-                return Float.parseFloat(val.toString());
-            } catch (NumberFormatException ignored) {
-            }
-            try {
-                return Double.parseDouble(val.toString());
-            } catch (NumberFormatException ignored) {
-            }
-
-            if (val instanceof Boolean) {
-                if ((Boolean) val) return 1;
-            } else if (val instanceof Integer) {
-                if (((Integer) val) != 0) return val;
-            } else if (val instanceof Float) {
-                if (((Float) val) != 0F) return val;
-            } else if (val instanceof Double) {
-                if (((Double) val) != 0D) return val;
-            } else {
-                val = val.toString();
-
-                if (val.toString().isEmpty()) return null;
-                if (val.equals("")) return null;
-                if (val.equals("\"\"")) return null;
-
-                return "\"" + val + "\"";
-            }
-
-            return null;
+            String text = val.toString();
+            Number number = parseNumber(text);
+            if (number != null) return number;
+            if (val instanceof Boolean bool) return bool ? 1 : null;
+            if (text.isEmpty() || text.equals("\"\"")) return null;
+            return "\"" + text + "\"";
         }
 
         private void writeCell(int x, int y, @Nullable DataType slkVal) throws IOException {
@@ -547,27 +537,25 @@ public abstract class SLK<Self extends SLK<Self, ObjIdType, ObjType>, ObjIdType 
 
             if (val == null) return;
 
-            List<String> t = new ArrayList<>();
-
-            t.add("C");
+            _writer.newLine();
+            _writer.write('C');
 
             if (x != _slkCurX) {
-                t.add("X" + x);
+                _writer.write(";X");
+                _writer.write(Integer.toString(x));
 
                 _slkCurX = x;
             }
 
             if (y != _slkCurY) {
-                t.add("Y" + y);
+                _writer.write(";Y");
+                _writer.write(Integer.toString(y));
 
                 _slkCurY = y;
             }
 
-            t.add("K" + val.toString());
-
-            _writer.newLine();
-
-            _writer.write(String.join(";", t));
+            _writer.write(";K");
+            _writer.write(val.toString());
         }
 
         public void exec() throws IOException {
@@ -583,10 +571,7 @@ public abstract class SLK<Self extends SLK<Self, ObjIdType, ObjType>, ObjIdType 
 
             _writer.write("B;X" + (_fields.size() + (_fields.containsKey(_pivotField) ? 0 : 1)) + ";Y" + (_objs.size() + 1) + ";D0");
 
-            Map<FieldId, Integer> fieldX = new LinkedHashMap<>();
             Map<Integer, FieldId> fieldsByX = new LinkedHashMap<>();
-
-            fieldX.put(_pivotField, 1);
 
             int fieldC = 1;
 
@@ -595,7 +580,6 @@ public abstract class SLK<Self extends SLK<Self, ObjIdType, ObjType>, ObjIdType 
 
                 fieldC++;
 
-                fieldX.put(field, fieldC);
                 fieldsByX.put(fieldC, field);
             }
 
