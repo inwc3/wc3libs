@@ -5,8 +5,7 @@ import net.moonlightflower.wc3libs.dataTypes.app.Coords2DF;
 import net.moonlightflower.wc3libs.dataTypes.app.Coords2DI;
 
 import javax.annotation.Nonnull;
-import javax.annotation.Nullable;
-import java.util.Arrays;
+import java.util.function.BinaryOperator;
 
 public abstract class Raster<T> implements Boundable {
 	private Bounds _bounds;
@@ -53,28 +52,23 @@ public abstract class Raster<T> implements Boundable {
 	public abstract void setSize(int cellsCount);
 	
 	public void setSize(int cellsCount, boolean retainContents) {		
-		if (retainContents) {
-			_cells = Arrays.copyOf(_cells, cellsCount);
-		} else {
-			setSize(cellsCount);
+		T[] previous = _cells;
+		setSize(cellsCount);
+		if (retainContents && previous != null) {
+			System.arraycopy(previous, 0, _cells, 0, java.lang.Math.min(previous.length, cellsCount));
 		}
 	}
 	
 	public void setBounds(@Nonnull Bounds val, boolean retainContents, boolean retainContentsByPos) {
-		setSize(val.getSize().getArea(), retainContents);
-		
-		if (retainContents) {
-			if (retainContentsByPos) {
-				Raster<T> temp = clone();
-				
-				_bounds = val;
-				
-				mergeCellsByPos(temp);
-			} else {
-				_bounds = val;
-			}
-		} else {
-			_bounds = val;
+		T[] previous = _cells;
+		Bounds previousBounds = _bounds;
+		boolean preservePositions = retainContents && retainContentsByPos;
+		setSize(val.getSize().getArea(), retainContents && !preservePositions);
+		_bounds = val;
+
+		if (preservePositions && previous != null) {
+			forEachOverlappingRow(previousBounds, (destination, source, width) ->
+				System.arraycopy(previous, source, _cells, destination, width));
 		}
 	}
 	
@@ -141,29 +135,42 @@ public abstract class Raster<T> implements Boundable {
 	}
 
 	public void mergeCells(@Nonnull Raster<T> other) {
-		for (int i = 0; i < other.size(); i++) {
-			set(i, get(i));
-		}
+		System.arraycopy(other._cells, 0, _cells, 0, other.size());
 	}
 	
 	public void mergeCellsByPos(@Nonnull Raster<T> other, boolean... extra) {
-		Coords2DF center = getCenter();
-		Coords2DF otherCenter = other.getCenter();
-		
-		Size size = getSize();
-		Size otherSize = other.getSize();
-		
-		int minX = (int) ((otherCenter.getX().toFloat() - otherSize.getWidth() / 2F) - (center.getX().toFloat() - size.getWidth() / 2F));
-		int maxX = minX + otherSize.getWidth() - 1;
-		int minY = (int) ((otherCenter.getY().toFloat() - otherSize.getHeight() / 2F) - (center.getY().toFloat() - size.getHeight() / 2F));
-		int maxY = minY + otherSize.getHeight() - 1;
+		mergeOverlap(other, this::mergeCellVal);
+	}
 
-		for (int y = minY; y <= maxY; y++) {
-			for (int x = minX; x <= maxX; x++) {
-				T otherVal = other.get(new Coords2DI(x, y));
-				
-				mergeCell(getIndexByXY(x, y), otherVal);
+	protected void mergeOverlap(@Nonnull Raster<T> other, @Nonnull BinaryOperator<T> merge) {
+		forEachOverlappingRow(other.getBounds(), (destination, source, width) -> {
+			for (int x = 0; x < width; x++) {
+				int index = destination + x;
+				set(index, merge.apply(get(index), other.get(source + x)));
 			}
+		});
+	}
+
+	@FunctionalInterface
+	private interface OverlappingRow {
+		void accept(int destination, int source, int width);
+	}
+
+	private void forEachOverlappingRow(@Nonnull Bounds source, @Nonnull OverlappingRow row) {
+		Size sourceSize = source.getSize();
+		int offsetX = java.lang.Math.round((source.getCenter().getX().toFloat() - getCenterX()) / getCellSize()
+			+ (getWidth() - sourceSize.getWidth()) / 2F);
+		int offsetY = java.lang.Math.round((source.getCenter().getY().toFloat() - getCenterY()) / getCellSize()
+			+ (getHeight() - sourceSize.getHeight()) / 2F);
+		int startX = java.lang.Math.max(0, offsetX);
+		int endX = (int) java.lang.Math.min(getWidth(), (long) offsetX + sourceSize.getWidth());
+		if (startX >= endX) return;
+
+		int startY = java.lang.Math.max(0, offsetY);
+		int endY = (int) java.lang.Math.min(getHeight(), (long) offsetY + sourceSize.getHeight());
+		for (int y = startY; y < endY; y++) {
+			row.accept(getIndexByXY(startX, y), (y - offsetY) * sourceSize.getWidth() + startX - offsetX,
+				endX - startX);
 		}
 	}
 	

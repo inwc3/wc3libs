@@ -4315,56 +4315,12 @@ public class W3I {
 
         for (Player player : getPlayers()) {
             int playerNum = player.getNum();
-            int startLocIndex = startLocIndicesByPlayerNum.get(playerNum);
-
-            {
-                Set<Integer> allyLowNums = player.getAllyLowPrioPlayerNums();
-                Set<Integer> allyHighNums = player.getAllyHighPrioPlayerNums();
-
-                stmts.add(Statement.create(String.format("call SetStartLocPrioCount(%d, %d)", startLocIndex, allyLowNums.size() + allyHighNums.size())));
-
-                int c = 0;
-
-                for (Player otherPlayer : getPlayers()) {
-                    int otherPlayerNum = otherPlayer.getNum();
-
-                    if (playerNum == otherPlayerNum) continue;
-
-                    if (allyLowNums.contains(otherPlayerNum)) {
-                        stmts.add(Statement.create(String.format("call SetStartLocPrio(%d, %d, %d, %s)", startLocIndex, c, startLocIndicesByPlayerNum.get(otherPlayerNum), "MAP_LOC_PRIO_LOW")));
-                        c++;
-                    } else if (allyHighNums.contains(otherPlayerNum)) {
-                        stmts.add(Statement.create(String.format("call SetStartLocPrio(%d, %d, %d, %s)", startLocIndex, c, startLocIndicesByPlayerNum.get(otherPlayerNum), "MAP_LOC_PRIO_HIGH")));
-                        c++;
-                    } else {
-                        //stmts.add(Statement.create(String.format("call SetStartLocPrio(%d, %d, %d, %s)", startLocIndex, c, startLocIndicesByPlayerNum.get(otherPlayerNum), "MAP_LOC_PRIO_HIGH")));
-                    }
-                }
-            }
+            addStartLocationPriorities(stmts, startLocIndicesByPlayerNum, playerNum,
+                player.getAllyLowPrioPlayerNums(), player.getAllyHighPrioPlayerNums(), "SetStartLocPrio");
 
             if (gameVersion.compareTo(GameVersion.VERSION_1_32) >= 0) {
-                Set<Integer> enemyLowNums = player.getEnemyLowPrioPlayerNums();
-                Set<Integer> enemyHighNums = player.getEnemyHighPrioPlayerNums();
-
-                stmts.add(Statement.create(String.format("call SetEnemyStartLocPrioCount(%d, %d)", startLocIndex, enemyLowNums.size() + enemyHighNums.size())));
-
-                int c = 0;
-
-                for (Player otherPlayer : getPlayers()) {
-                    int otherPlayerNum = otherPlayer.getNum();
-
-                    if (playerNum == otherPlayerNum) continue;
-
-                    if (enemyLowNums.contains(otherPlayerNum)) {
-                        stmts.add(Statement.create(String.format("call SetEnemyStartLocPrio(%d, %d, %d, %s)", startLocIndex, c, startLocIndicesByPlayerNum.get(otherPlayerNum), "MAP_LOC_PRIO_LOW")));
-                        c++;
-                    } else if (enemyHighNums.contains(otherPlayerNum)) {
-                        stmts.add(Statement.create(String.format("call SetEnemyStartLocPrio(%d, %d, %d, %s)", startLocIndex, c, startLocIndicesByPlayerNum.get(otherPlayerNum), "MAP_LOC_PRIO_HIGH")));
-                        c++;
-                    } else {
-                        //stmts.add(Statement.create(String.format("call SetEnemyStartLocPrio(%d, %d, %d, %s)", startLocIndex, c, startLocIndicesByPlayerNum.get(otherPlayerNum), "MAP_LOC_PRIO_HIGH")));
-                    }
-                }
+                addStartLocationPriorities(stmts, startLocIndicesByPlayerNum, playerNum,
+                    player.getEnemyLowPrioPlayerNums(), player.getEnemyHighPrioPlayerNums(), "SetEnemyStartLocPrio");
             }
         }
 
@@ -4373,6 +4329,31 @@ public class W3I {
         FuncImpl funcImpl = new FuncImpl(funcDecl, body);
 
         return funcImpl;
+    }
+
+    private static void addStartLocationPriorities(List<Statement> stmts, Map<Integer, Integer> locations,
+                                                   int player, Set<Integer> low, Set<Integer> high, String function) {
+        int startLocation = locations.get(player);
+        int countIndex = stmts.size();
+        int count = 0;
+
+        for (Map.Entry<Integer, Integer> other : locations.entrySet()) {
+            int otherPlayer = other.getKey();
+            if (otherPlayer == player) continue;
+
+            String priority;
+            if (low.contains(otherPlayer)) {
+                priority = "MAP_LOC_PRIO_LOW";
+            } else if (high.contains(otherPlayer)) {
+                priority = "MAP_LOC_PRIO_HIGH";
+            } else {
+                continue;
+            }
+            stmts.add(Statement.create(String.format("call %s(%d, %d, %d, %s)", function,
+                startLocation, count++, other.getValue(), priority)));
+        }
+
+        stmts.add(countIndex, Statement.create(String.format("call %sCount(%d, %d)", function, startLocation, count)));
     }
 
     public FuncImpl makeConfig(boolean isLua) {
@@ -4445,9 +4426,10 @@ public class W3I {
     }
 
     private static final Pattern funcStartPattern = Pattern.compile("^\\s*function\\s+(\\w+)");
-    private static final Pattern funcStartPatternLua = Pattern.compile("^\\s*function\\s+(\\w+)\\s*\\(");
-    private static final Pattern funcEndPatternLua = Pattern.compile("^\\s*end");
     private static final Pattern funcEndPattern = Pattern.compile("^\\s*endfunction");
+    private static final Pattern luaToken = Pattern.compile("--\\[(=*)\\[|\\[(=*)\\[|--[^\\r\\n]*"
+        + "|'(?:\\\\[\\s\\S]|[^'\\\\])*+'|\"(?:\\\\[\\s\\S]|[^\"\\\\])*+\""
+        + "|[A-Za-z_][A-Za-z_0-9]*|[^\\s]");
 
     public void removeConfigsInScript(@Nonnull InputStream inStream, @Nonnull StringWriter sw, boolean isLua) throws IOException {
         String input = LosslessUTF8.decode(inStream.readAllBytes());
@@ -4473,8 +4455,8 @@ public class W3I {
             FuncDecl.INIT_ALLY_PRIORITIES
         ));
 
-        Pattern startPattern = isLua ? funcStartPatternLua : funcStartPattern;
-        Pattern endPattern = isLua ? funcEndPatternLua : funcEndPattern;
+        if (isLua) return removeLuaFunctions(input, toBeRemovedFuncs);
+
         StringBuilder result = new StringBuilder(input.length());
         int copyStart = 0;
         int lineStart = 0;
@@ -4494,14 +4476,14 @@ public class W3I {
             String line = input.substring(matchStart, contentEnd);
 
             if (!skip) {
-                Matcher funcStartMatcher = startPattern.matcher(line);
+                Matcher funcStartMatcher = funcStartPattern.matcher(line);
                 if (funcStartMatcher.find() && toBeRemovedFuncs.contains(funcStartMatcher.group(1))) {
                     result.append(input, copyStart, matchStart);
                     skip = true;
                 }
             }
 
-            if (skip && endPattern.matcher(line).find()) {
+            if (skip && funcEndPattern.matcher(line).find()) {
                 copyStart = nextLineStart;
                 skip = false;
             }
@@ -4514,6 +4496,81 @@ public class W3I {
         if (!skip) result.append(input, copyStart, input.length());
 
         return result.toString();
+    }
+
+    private static String removeLuaFunctions(String input, Set<String> names) {
+        Matcher tokens = luaToken.matcher(input);
+        StringBuilder result = new StringBuilder(input.length());
+        int depth = 0;
+        int declarationStart = -1;
+        int removalStart = -1;
+        int copyStart = 0;
+        boolean foundName = false;
+        boolean wholeLine = false;
+        boolean local = false;
+
+        while (tokens.find()) {
+            // Delimiters with the same number of '=' signs close a long string or comment.
+            if (tokens.group(1) != null || tokens.group(2) != null) {
+                String equals = tokens.group(1) != null ? tokens.group(1) : tokens.group(2);
+                String close = "]" + equals + "]";
+                int end = input.indexOf(close, tokens.end());
+                if (end < 0) break;
+                tokens.region(end + close.length(), input.length());
+                continue;
+            }
+
+            String token = tokens.group();
+            if (token.startsWith("--")) continue;
+            if (declarationStart >= 0) {
+                if (foundName && token.equals("(")) {
+                    int start = declarationStart;
+                    while (start > copyStart && isHorizontalSpace(input.charAt(start - 1))) start--;
+                    wholeLine = start == 0 || (start == 1 && input.charAt(0) == '\uFEFF')
+                        || input.charAt(start - 1) == '\r' || input.charAt(start - 1) == '\n';
+                    removalStart = wholeLine ? start : declarationStart;
+                }
+                if (!foundName && names.contains(token)) {
+                    foundName = true;
+                } else {
+                    declarationStart = -1;
+                    foundName = false;
+                }
+            }
+            switch (token) {
+                case "function" -> {
+                    if (depth == 0 && !local) declarationStart = tokens.start();
+                    depth++;
+                }
+                // 'do' also starts the body of 'for' and 'while'.
+                case "if", "do", "repeat" -> depth++;
+                case "end", "until" -> {
+                    depth--;
+                    if (depth == 0 && removalStart >= 0) {
+                        result.append(input, copyStart, removalStart);
+                        copyStart = wholeLine ? afterLuaFunction(input, tokens.end()) : tokens.end();
+                        removalStart = -1;
+                    }
+                }
+            }
+            local = token.equals("local");
+        }
+
+        return result.append(input, copyStart, input.length()).toString();
+    }
+
+    private static boolean isHorizontalSpace(char c) {
+        return c == ' ' || c == '\t';
+    }
+
+    private static int afterLuaFunction(String input, int end) {
+        int rest = end;
+        while (rest < input.length() && isHorizontalSpace(input.charAt(rest))) rest++;
+        if (rest < input.length() && input.charAt(rest) == '\n') return rest + 1;
+        if (rest < input.length() && input.charAt(rest) == '\r') {
+            return rest + 1 < input.length() && input.charAt(rest + 1) == '\n' ? rest + 2 : rest + 1;
+        }
+        return end;
     }
 
 

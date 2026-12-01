@@ -18,6 +18,57 @@ import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertTrue;
 
 public class W3IConfigInjectionTest {
+    @Test
+    public void luaRemovalPreservesOtherFunctionsAndIgnoresLongStrings() throws Exception {
+        String oldLua = """
+            local example = [=[
+            function config() bad_example() end
+            ]=]
+            function -- a comment in the declaration
+            config()
+                if true then
+                    for i = 1, 2 do remove_me(i) end
+                end
+                remove_me(3)
+            end
+            function untouched() return 1 end
+            """;
+        StringWriter output = new StringWriter();
+        new W3I().removeConfigsInScript(new ByteArrayInputStream(oldLua.getBytes(StandardCharsets.UTF_8)), output, true);
+        assertEquals(output.toString(), """
+            local example = [=[
+            function config() bad_example() end
+            ]=]
+            function untouched() return 1 end
+            """);
+    }
+
+    @Test
+    public void luaRemovalKeepsTheSeparatorAfterAnInlineDeclaration() throws Exception {
+        String oldLua = "before = 1 function config() remove_me() end\nnext_call()\n";
+        StringWriter output = new StringWriter();
+        new W3I().removeConfigsInScript(new ByteArrayInputStream(oldLua.getBytes(StandardCharsets.UTF_8)), output, true);
+        assertEquals(output.toString(), "before = 1 \nnext_call()\n");
+    }
+
+    @Test
+    public void priorityCountsMatchTheEntriesActuallyWritten() {
+        W3I w3i = createSparsePlayersW3I();
+        W3I.Player first = w3i.getPlayers().getFirst();
+        first.addAllyLowPrioPlayerNums(0, 1, 31);
+        first.addEnemyLowPrioPlayerNums(0, 2, 31);
+        first.addEnemyHighPrioPlayerNums(2, 6);
+
+        StringWriter output = new StringWriter();
+        w3i.makeInitAllyPriorities(GameVersion.VERSION_1_32, false).write(output, false);
+        String script = compact(output.toString());
+        assertTrue(script.contains("SetStartLocPrioCount(0,2)"), script);
+        assertTrue(script.contains("SetStartLocPrio(0,0,1,MAP_LOC_PRIO_LOW)"), script);
+        assertTrue(script.contains("SetEnemyStartLocPrioCount(0,2)"), script);
+        assertTrue(script.contains("SetEnemyStartLocPrio(0,0,2,MAP_LOC_PRIO_LOW)"), script);
+        assertTrue(script.contains("SetEnemyStartLocPrio(0,1,3,MAP_LOC_PRIO_HIGH)"), script);
+    }
+
     private static W3I.Player createPlayer(int num, String name, W3I.Player.UnitRace race, float x, float y, int... allyHighPlayers) {
         W3I.Player player = new W3I.Player();
 

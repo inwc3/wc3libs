@@ -1,431 +1,106 @@
 package net.moonlightflower.wc3libs.misc.image;
 
 import net.moonlightflower.wc3libs.bin.StdBinInputStream;
-import net.moonlightflower.wc3libs.dataTypes.app.FlagsInt;
 import net.moonlightflower.wc3libs.misc.UnsupportedFormatException;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nonnull;
-import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
 
 public class TGADecoder {
-	private static final Logger log = LoggerFactory.getLogger(FlagsInt.class.getName());
+    private static int readColor(StdBinInputStream stream, int depth, boolean hasAlpha) throws IOException {
+        return switch (depth) {
+            case 15, 16 -> {
+                int color = stream.readWord();
+                int blue = expand5(color & 31);
+                int green = expand5((color >> 5) & 31);
+                int red = expand5((color >> 10) & 31);
+                int alpha = hasAlpha && depth == 16 && (color & 0x8000) == 0 ? 0 : 255;
+                yield (alpha << 24) | (red << 16) | (green << 8) | blue;
+            }
+            case 24, 32 -> {
+                int blue = stream.readByte() & 0xFF;
+                int green = stream.readByte() & 0xFF;
+                int red = stream.readByte() & 0xFF;
+                int alpha = depth == 32 ? stream.readByte() & 0xFF : 255;
+                yield (alpha << 24) | (red << 16) | (green << 8) | blue;
+            }
+            default -> throw new IOException("unsupported TGA color depth " + depth);
+        };
+    }
 
-	private int _height;
-	private int _width;
-	
-	private boolean _isV2;
-	private int _metaOffset;
-	private int _devAreaOffset;
-	
-	private StdBinInputStream _stream;
-	
-	private void readFooter() throws IOException {
-		String v2Sign = "TRUEVISION_XFILE.";
-		
-		_stream.setPos(_stream.size() - v2Sign.length() - 1);
-		
-		String versionSign = _stream.readString("versionSign");
-		
-		if (versionSign.equals(v2Sign)) {
-			_stream.setPos(_stream.size() - v2Sign.length() - 9);
-			
-			_isV2 = true;
-			
-			_metaOffset = _stream.readDoubleWord("metaOffset");
-			_devAreaOffset = _stream.readDoubleWord("devAreaOffset");
-		}
-	}
-	
-	private void readMeta() throws IOException {
-		if (_isV2 && _metaOffset > 0) {
-			int size = _stream.readWord("metaSize"); //always 495
-			
-			String author = _stream.readString("author"); //max 40
-			String commentA = _stream.readString("commentA"); //max 80
-			String commentB = _stream.readString("commentB"); //max 80
-			String commentC = _stream.readString("commentC"); //max 80
-			String commentD = _stream.readString("commentD"); //max 80
-			
-			int stampMonth = _stream.readWord("timestamp_month");
-			int stampDay = _stream.readWord("timestamp_day");
-			int stampYear = _stream.readWord("timestamp_year");
-			int stampHour = _stream.readWord("timestamp_hour");
-			int stampMin = _stream.readWord("timestamp_min");
-			int stampSec = _stream.readWord("timestamp_sec");
-			
-			String jobName = _stream.readString("jobName"); //max 40
-			int jobHour = _stream.readWord("jobHour");
-			int jobMin = _stream.readWord("jobMin");
-			int jobSec = _stream.readWord("jobSec");
-			String softwareId = _stream.readString("softwareId"); //max 40
-			
-			int version = _stream.readWord("version");
-			byte softwareVersion = _stream.readByte("softwareVersion");
-			int backgroundColor = _stream.readWord("backgroundColor"); //0 = transparent
-			int pxAspectRatioNumerator = _stream.readWord("pxAspectRatioNum");
-			int pxAspectRatioDenominator = _stream.readWord("pxAspectRatioDenom");
-			
-			int gammaNumerator = _stream.readWord("gammaNum");
-			int gammaDenominator = _stream.readWord("gammaDenom");
-			
-			int colorCorrectionTableOffset = _stream.readDoubleWord("colorCorrectionTableOffset"); //related to start (0 = skip)
-			int thumbnailOffset = _stream.readDoubleWord("thumbnailOffset"); //related to start (0 = skip)
-			int scanLineTableOffset = _stream.readDoubleWord("scanLineTableOffset"); //related to start (0 = skip)
-			
-			//scanLineTable
-			if (scanLineTableOffset > 0) {
-				_stream.setPos(scanLineTableOffset);
-				
-				int offsets[] = new int[_height];
-				
-				for (int i = 0; i < offsets.length; i++) {
-					offsets[i] = _stream.readWord(String.format("scanLineOffset %d", i)); //related to start
-				}
-			}
-			
-			//thumbnail
-			if (thumbnailOffset > 0) {
-				_stream.setPos(thumbnailOffset);
-				
-				int width = _stream.readByte("thumbnailWidth");
-				int height = _stream.readByte("thumbnailHeight");
-				
-				//img data
-				//TODO
-				throw new UnsupportedOperationException();
-			}
-			
-			//colorCorrectionTable
-			if (colorCorrectionTableOffset > 0) {
-				_stream.setPos(colorCorrectionTableOffset);
-				
-				int colors[][] = new int[256][];
-				
-				for (int i = 0; i < 256; i++) {
-					colors[i][0] = _stream.readWord(String.format("colorCorrectionAlpha %d", i)); //alpha
-					colors[i][1] = _stream.readWord(String.format("colorCorrectionBlue %d", i)); //blue
-					colors[i][2] = _stream.readWord(String.format("colorCorrectionGreen %d", i)); //green
-					colors[i][3] = _stream.readWord(String.format("colorCorrectionRed %d", i)); //red
-				}
-			}
-		}
-	}
+    private static int expand5(int value) {
+        return (value << 3) | (value >> 2);
+    }
 
-	@Nonnull
-	private java.awt.Color readColor(int bitsPerPx) throws IOException {
-		int bytesPerPx = (bitsPerPx + 8 - 1) / 8;
-		
-		int colorData = 0;
-		
-		for (int j = 0; j < bytesPerPx; j++) {
-			//colorData += _stream.readByte(String.format("color %d (byte %d)", i, j)) << ((bytesPerPx - j - 1) * 8);
-			int add = ((_stream.readByte() & 0xFF) << ((bytesPerPx - j - 1) * 8));
-			
-			colorData += add;
-		}
-		
-		double red = 0D;
-		double green = 0D;
-		double blue = 0D;
-		double alpha = 0D;
-		
-		switch (bitsPerPx) {
-		case 1: {
-			red = colorData * 255;
-			green = colorData * 255;
-			blue = colorData * 255;
-			alpha = 1D;
-			
-			break;
-		}
-		case 8: {
-			//TODO
-			throw new UnsupportedOperationException();
-			
-			//break;
-		}
-		case 15: {
-			red = ((float) ((colorData >> 10) & 0x1F)) / 0x1F;
-			green = ((float) ((colorData >> 5) & 0x1F)) / 0x1F;
-			blue = ((float) ((colorData) & 0x1F)) / 0x1F;
-			alpha = 1D;
-			
-			break;
-		}
-		case 16: {
-			red = ((float) ((colorData >> 10) & 0x1F)) / 0x1F;
-			green = ((float) ((colorData >> 5) & 0x1F)) / 0x1F;
-			blue = ((float) ((colorData) & 0x1F)) / 0x1F;
-			alpha = colorData >> 15;
-			
-			break;
-		}
-		case 24: {
-			red = ((double) ((colorData) & 0xFF)) / 0xFF;
-			green = ((double) ((colorData >> 8) & 0xFF)) / 0xFF;
-			blue = ((double) ((colorData >> 16) & 0xFF)) / 0xFF;
-			alpha = 1D;
+    private static int readPixel(StdBinInputStream stream, int depth, boolean hasAlpha, int[] palette,
+                                 int paletteStart) throws IOException {
+        if (palette == null) return readColor(stream, depth, hasAlpha);
 
-			break;
-		}
-		case 32: {
-			red = ((float) ((colorData >> 8) & 0xFF)) / 0xFF;
-			green = ((float) ((colorData >> 16) & 0xFF)) / 0xFF;
-			blue = ((float) ((colorData >> 24) & 0xFF)) / 0xFF;
-			alpha = ((float) ((colorData) & 0xFF)) / 0xFF;
+        int index = (depth == 8 ? stream.readByte() & 0xFF : stream.readWord()) - paletteStart;
+        if (index < 0 || index >= palette.length) throw new IOException("TGA palette index is out of range");
+        return palette[index];
+    }
 
-			break;
-		}
-		default:
-			throw new IOException("bitsPerPx " + bitsPerPx + " not supported");
-		}
-		
-		return new Color((int) (red * 255), (int) (green * 255), (int) (blue * 255), (int) (alpha * 255));
-	}
+    private TGADecoder() {
+    }
 
-	@Nonnull
-	private BufferedImage readPriv(@Nonnull InputStream inStream) throws IOException, UnsupportedFormatException {
-		try {
-			_stream = new StdBinInputStream(inStream);
-			
-			//read footer first to know if it's a V2 TGA
-			readFooter();
-			
-			_stream.setPos(0);
-			
-			//imgId
-			int imgIdLen = _stream.readByte("imgIdLen");
-			
-			//colorMapType
-			int colorMapType = _stream.readByte("colorMapType");
-			/* 0 - no color map
-			 * 1 - has color map
-			 * 2-127 - reserved
-			 * 128-255 - open for custom use
-			*/
-			
-			//imgType
-			int imgTypeEx = _stream.readByte("imgTypeEx");
-			/* 0 - no img data
-			 * 1 - uncompressed color-mapped
-			 * 2 - uncompressed true-color
-			 * 3 - uncompressed grayscale
-			 * 9 - run-length encoded color-mapped
-			 * 10 - run-length encoded true-color
-			 * 11 - run-length encoded grayscale
-			 */
-			
-			int imgType = imgTypeEx & 0x7;
-			boolean RLE = ((imgTypeEx & 0x8) > 0); //RLE compression
+    @Nonnull
+    public static BufferedImage read(@Nonnull InputStream input) throws IOException, UnsupportedFormatException {
+        // The stream is buffered by StdBinInputStream. The supplied InputStream belongs to the caller.
+        StdBinInputStream stream = new StdBinInputStream(input);
+        int idLength = stream.readByte("idLength") & 0xFF;
+        int paletteType = stream.readByte("paletteType") & 0xFF;
+        int imageType = stream.readByte("imageType") & 0xFF;
+        boolean indexed = imageType == 1 || imageType == 9;
+        boolean rle = imageType == 9 || imageType == 10;
+        if (!indexed && imageType != 2 && imageType != 10) {
+            throw new IOException("unsupported TGA image type " + imageType);
+        }
 
-			//colorMapParams
-			int colorMapStart = _stream.readWord("colorMapStart");
-			int colorMapLen = _stream.readWord("colorMapLen");
-			int colorMapEntryLen = _stream.readByte("colorMapEntryLen");
-			
-			//imgParams
-			int originX = _stream.readWord("originX");
-			int originY = _stream.readWord("originY");
-			int width = _stream.readUWord("width");
-			int height = _stream.readUWord("height");
-			int bitsPerPx = _stream.readByte("bitsPerPx"); //1, 8, 15, 16, 24 or 32
-			int imgDescriptor = _stream.readByte("imgDescriptor");
-			
-			int alphaDepth = imgDescriptor & 0x7;
-			int dir = (imgDescriptor >> 4) & 0x3;
-			
-			boolean dirLeftwards = ((dir & 0x1) > 0);
-			boolean dirDownwards = ((dir & 0x2) > 0);
-			
-			if (imgIdLen > 0) {
-				int[] imgId = new int[imgIdLen];
-				
-				for (int i = 0; i < imgId.length; i++) {
-					imgId[i] = _stream.readByte(String.format("imgId %d", i));
-				}
-			}
-			
-			Color[] colorMap = null;
-			
-			if (colorMapType > 0 && colorMapLen > 0) {
-				colorMap = new Color[colorMapLen];
-				
-				for (int i = 0; i < colorMapLen; i++) {
-					colorMap[i] = readColor(bitsPerPx);
-				}
-			}
+        int paletteStart = stream.readWord("paletteStart");
+        int paletteLength = stream.readWord("paletteLength");
+        int paletteDepth = stream.readByte("paletteDepth") & 0xFF;
+        stream.readWord("originX");
+        stream.readWord("originY");
+        int width = stream.readWord("width");
+        int height = stream.readWord("height");
+        int depth = stream.readByte("depth") & 0xFF;
+        int descriptor = stream.readByte("descriptor") & 0xFF;
+        boolean hasAlpha = (descriptor & 0x0F) != 0;
+        boolean rightOrigin = (descriptor & 0x10) != 0;
+        boolean topOrigin = (descriptor & 0x20) != 0;
+        long pixelCount = (long) width * height;
+        if (pixelCount == 0 || pixelCount > Integer.MAX_VALUE) throw new IOException("invalid TGA dimensions");
 
-			java.awt.Color pxColors[][] = new java.awt.Color[width][height];
+        stream.readBytes(idLength);
+        int[] palette = null;
+        if (paletteType == 1) {
+            palette = new int[paletteLength];
+            for (int i = 0; i < paletteLength; i++) {
+                palette[i] = readColor(stream, paletteDepth, true);
+            }
+        }
+        if (indexed && (palette == null || paletteLength == 0 || (depth != 8 && depth != 16))) {
+            throw new IOException("invalid indexed TGA palette or pixel depth");
+        }
+        if (!indexed) palette = null;
 
-			//img data
-			switch (imgType) {
-			case 1: {
-				if (RLE) {
-					int x = 0;
-					int y = 0;
-					
-					while ((x < width) && (y < height)) {
-						byte header = _stream.readByte();
-						
-						boolean isRunLenPacket = ((header & 0x80) > 0);
-						int size = (header & 0x7F) + 1;
-						
-						if (isRunLenPacket) {
-							int colorIndex = _stream.readWord();
-							
-							Color color = colorMap[colorIndex];
-							
-							for (int i = 0; i < size; i++) {
-								pxColors[x][y] = color;
-								
-								x++;
-								
-								if (x >= width) {
-									x = 0;
-									y++;
-								}
-							}
-						} else {
-							for (int i = 0; i < size; i++) {
-								int colorIndex = _stream.readWord();
-								
-								pxColors[x][y] = colorMap[colorIndex];
-								
-								x++;
-								
-								if (x >= width) {
-									x = 0;
-									y++;
-								}
-							}
-						}
-					}
-				} else {
-					for (int y = 0; y < height; y++) {
-						for (int x = 0; x < width; x++) {
-							//int colorIndex = _stream.readWord(String.format("colorIndex", x, y));
-							int colorIndex = _stream.readWord();
-							
-							pxColors[x][y] = colorMap[colorIndex];
-						}
-					}
-				}
-				
-				break;
-			}
-			case 2: {
-				if (RLE) {
-					int x = 0;
-					int y = 0;
-					
-					while ((x < width) && (y < height)) {
-						byte header = _stream.readByte();
-						
-						boolean isRunLenPacket = ((header & 0x80) > 0);
-						int size = (header & 0x7F) + 1;
-						
-						if (isRunLenPacket) {
-							Color color = readColor(bitsPerPx);
-							
-							for (int i = 0; i < size; i++) {
-								pxColors[x][y] = color;
-								
-								x++;
-								
-								if (x >= width) {
-									x = 0;
-									y++;
-								}
-							}
-						} else {
-							for (int i = 0; i < size; i++) {
-								pxColors[x][y] = readColor(bitsPerPx);
-								
-								x++;
-								
-								if (x >= width) {
-									x = 0;
-									y++;
-								}
-							}
-						}
-					}
-				} else {
-					for (int y = 0; y < height; y++) {
-						for (int x = 0; x < width; x++) {
-							pxColors[x][y] = readColor(bitsPerPx);
-						}
-					}
-				}
-				
-				break;
-			}
-			default: {
-				throw new IOException("imgType " + imgType + " is not supported");
-			}
-			}
-			
-			//dev area
-			if (_isV2 && _devAreaOffset > 0) {
-				int devEntriesLen = _stream.readWord("devEntriesLen");
-				int devId = _stream.readWord("devId"); //32768-65535 reserved
-				int devOffset = _stream.readDoubleWord("devOffset"); //related to file start
-				int devLen = _stream.readDoubleWord("devLen");
-				
-				byte devEntries[][] = new byte[devEntriesLen][];
-				
-				for (int i = 0; i < devEntriesLen; i++) {
-					devEntries[i] = new byte[10];
-					
-					for (int j = 0; j < 10; j++) {
-						devEntries[i][j] = _stream.readByte(String.format("devEntry %d;%d", i, j));
-					}
-				}
-			}
-			
-			//meta
-			readMeta();
-			
-			BufferedImage writeImg = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
-
-			for (int y = 0; y < height; y++) {
-				for (int x = 0; x < width; x++) {
-					int x2 = x;
-					int y2 = y;
-					
-					if (dirLeftwards) x2 = width - x - 1;
-					if (!dirDownwards) y2 = height - y - 1;
-
-					java.awt.Color pxColor = pxColors[x2][y2];
-
-					//pxColor = new Color(pxColor.getRed255(), pxColor.getGreen255(), pxColor.getBlue255(), 1D);
-
-					writeImg.setRGB(x, y, pxColor.getRGB());
-				}
-			}
-			
-			return writeImg;
-		} catch (Exception e) {
-			_stream.printLog(System.err);
-
-			log.error(e.getMessage(), e);
-			
-			throw e;
-		}
-	}
-	
-	private TGADecoder() {
-	}
-
-	@Nonnull
-	public static BufferedImage read(@Nonnull InputStream inStream) throws IOException, UnsupportedFormatException {
-		TGADecoder decoder = new TGADecoder();
-
-        return decoder.readPriv(inStream);
-	}
+        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        for (int pixel = 0; pixel < pixelCount; ) {
+            int header = rle ? stream.readByte() & 0xFF : 0;
+            int count = (header & 0x7F) + 1;
+            if (count > pixelCount - pixel) throw new IOException("TGA packet exceeds the image dimensions");
+            boolean repeated = (header & 0x80) != 0;
+            int color = 0;
+            for (int i = 0; i < count; i++, pixel++) {
+                if (i == 0 || !repeated) color = readPixel(stream, depth, hasAlpha, palette, paletteStart);
+                int x = pixel % width;
+                int y = pixel / width;
+                image.setRGB(rightOrigin ? width - 1 - x : x, topOrigin ? y : height - 1 - y, color);
+            }
+        }
+        return image;
+    }
 }

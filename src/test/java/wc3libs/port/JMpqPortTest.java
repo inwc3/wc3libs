@@ -25,6 +25,77 @@ import static org.testng.Assert.assertThrows;
 import static org.testng.Assert.assertTrue;
 
 public class JMpqPortTest extends Wc3LibTest {
+	@Test
+	public void emptyCommitLeavesTheOriginalArchiveByteForByte() throws Exception {
+		Path map = copyToTemp(UNLISTED_MAP, "no-op.w3x");
+		byte[] original = Files.readAllBytes(map);
+
+		new JMpqPort.In().commit(map.toFile());
+
+		assertEquals(Files.readAllBytes(map), original);
+	}
+
+	@Test
+	public void materializedExportsWithTheSameBasenameAreIndependent() throws Exception {
+		File first = new File("first/icon.blp");
+		File second = new File("second/icon.blp");
+		MpqPort.Out.Result result = new MpqPort.Out.Result();
+		File volume = new File("source.mpq");
+		result.addExport(volume, new MpqPort.Out.FileExport(first), new byte[]{1});
+		result.addExport(volume, new MpqPort.Out.FileExport(second), new byte[]{2});
+		Path a = result.getFile(first).toPath();
+		Path b = result.getFile(second).toPath();
+		try {
+			assertEquals(Files.readAllBytes(a), new byte[]{1});
+			assertEquals(Files.readAllBytes(b), new byte[]{2});
+			assertTrue(a.getFileName().toString().endsWith(".blp"));
+		} finally {
+			Files.deleteIfExists(a);
+			Files.deleteIfExists(b);
+		}
+	}
+
+	@Test
+	public void directoryAndResourceExportsKeepTheRequestedPath() throws Exception {
+		Path dir = Files.createTempDirectory("wc3libs-mpq-dir");
+		File requested = new File("nested\\data.txt");
+		Path nested = Files.createDirectory(dir.resolve("nested"));
+		Files.writeString(nested.resolve("data.txt"), "from directory");
+		try {
+			MpqPort.Out out = new JMpqPort.Out();
+			out.add(requested);
+			try (var input = out.commit(dir.toFile()).getInputStream(requested)) {
+				assertEquals(new String(input.readAllBytes(), StandardCharsets.UTF_8), "from directory");
+			}
+		} finally {
+			Files.delete(nested.resolve("data.txt"));
+			Files.delete(nested);
+			Files.delete(dir);
+		}
+
+		File resource = new File("Map\\Forest_Defense_0.18w.w3x");
+		MpqPort.Out out = new JMpqPort.Out();
+		out.add(resource);
+		try (var input = out.commit(new MpqPort.ResourceFile("wc3data")).getInputStream(resource)) {
+			assertTrue(input.read() >= 0);
+		}
+	}
+
+	@Test
+	public void directoryReadFailureDoesNotFallBackToADifferentVolume() throws Exception {
+		Path dir = Files.createTempDirectory("wc3libs-mpq-unreadable");
+		Path invalid = Files.createDirectory(dir.resolve("war3map.w3i"));
+		try {
+			MpqPort.Out out = new JMpqPort.Out();
+			out.add(new File("war3map.w3i"));
+			Vector<File> volumes = new Vector<>(List.of(dir.toFile(), getFile(LISTED_MAP)));
+			assertThrows(IOException.class, () -> out.commit(volumes));
+		} finally {
+			Files.delete(invalid);
+			Files.delete(dir);
+		}
+	}
+
 	/** A map that carries a usable {@code (listfile)}. */
 	private final static String LISTED_MAP = "wc3data/Map/Forest_Defense_0.18w.w3x";
 

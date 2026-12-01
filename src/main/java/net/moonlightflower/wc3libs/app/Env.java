@@ -55,7 +55,7 @@ public class Env {
     public void setBounds(@Nonnull Bounds val) {
         _shd.setBounds(val, true);
         _w3e.setBounds(val, true, true);
-        _wpm.setBounds(val, true, true);
+        _wpm.getPathMap().setBounds(val, true, true);
     }
 
     public boolean getShadow(@Nonnull Coords2DF pos) {

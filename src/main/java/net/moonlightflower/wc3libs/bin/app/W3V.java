@@ -45,17 +45,7 @@ public class W3V extends W3VUncompressed {
     }
 
 	private void read_as_defined(Wc3BinInputStream stream) throws BinInputStream.StreamException {
-        Wc3BinInputStream uncompressedStream = ZCompression.decompress(stream);
-
-        stream.rewind();
-
-		int version = uncompressedStream.readInt32("version");
-
-        EncodingFormat format = EncodingFormat.valueOf(version);
-
-        if (format == null) throw new IllegalArgumentException("unknown format " + version);
-
-		read(stream, format);
+        readUncompressed(ZCompression.decompress(stream));
 	}
 
 	public void read(Wc3BinInputStream stream, EncodingFormat format) throws BinInputStream.StreamException {

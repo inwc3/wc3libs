@@ -136,14 +136,7 @@ public class SHD {
 
     @Override
     public SHD clone() throws CloneNotSupportedException {
-        SHD shd = (SHD) super.clone();
-        ShadowMap shadowMap = _shadowMap;
-
-        SHD other = new SHD(shadowMap.getBounds());
-
-        other.getShadowMap().mergeCells(shadowMap);
-
-        return other;
+        return new SHD(_shadowMap);
     }
 
     public SHD(@Nonnull BufferedImage img) {

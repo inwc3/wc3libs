@@ -5,6 +5,7 @@ import net.moonlightflower.wc3libs.misc.model.mdx.Bone;
 import net.moonlightflower.wc3libs.misc.model.mdx.BoneChunk;
 import net.moonlightflower.wc3libs.misc.model.mdx.Node;
 import net.moonlightflower.wc3libs.misc.model.mdx.RawChunk;
+import net.moonlightflower.wc3libs.misc.model.mdx.TextureChunk;
 import net.moonlightflower.wc3libs.bin.Wc3BinInputStream;
 import net.moonlightflower.wc3libs.bin.Wc3BinOutputStream;
 import net.moonlightflower.wc3libs.misc.Id;
@@ -17,6 +18,48 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 
 public class MDXTest extends Wc3LibTest {
+    @Test
+    public void removingThroughEitherChunkViewKeepsSerializationInSync() throws IOException {
+        MDX mdx = new MDX();
+        BoneChunk bone = new BoneChunk();
+        mdx.getBoneChunks().add(bone);
+        mdx.getTextureChunks().add(new TextureChunk());
+        mdx.getTextureChunks().clear();
+        Assert.assertEquals(mdx.getChunks().size(), 1);
+        Assert.assertTrue(mdx.getChunks().contains(bone));
+        Assert.assertTrue(mdx.getTextureChunks().isEmpty());
+
+        mdx.getTextureChunks().add(new TextureChunk());
+        mdx.getChunks().removeIf(chunk -> chunk == bone);
+        Assert.assertTrue(mdx.getBoneChunks().isEmpty());
+        var textures = mdx.getTextureChunks().iterator();
+        textures.next();
+        textures.remove();
+
+        Wc3BinOutputStream output = new Wc3BinOutputStream(new ByteArrayOutputStream());
+        mdx.write(output);
+        Assert.assertEquals(output.getBytes().length, 4, "only the model signature should remain");
+    }
+
+    @Test
+    public void sequencedChunkMutationsKeepBothViewsInOrder() {
+        MDX mdx = new MDX();
+        TextureChunk first = new TextureChunk();
+        TextureChunk second = new TextureChunk();
+        mdx.getChunks().addLast(first);
+        mdx.getTextureChunks().addLast(second);
+        mdx.getTextureChunks().reversed().addLast(second);
+        Assert.assertSame(mdx.getChunks().getFirst(), second);
+        Assert.assertSame(mdx.getTextureChunks().getFirst(), second);
+
+        var reversed = mdx.getChunks().reversed().iterator();
+        Assert.assertSame(reversed.next(), first);
+        reversed.remove();
+        Assert.assertEquals(mdx.getTextureChunks().size(), 1);
+        Assert.assertSame(mdx.getTextureChunks().removeFirst(), second);
+        Assert.assertTrue(mdx.getChunks().isEmpty());
+    }
+
     @Test()
     public void MDXTest() throws IOException {
         MDX mdx = new MDX(getFile("wc3data/Models/PackHorse.mdx"));

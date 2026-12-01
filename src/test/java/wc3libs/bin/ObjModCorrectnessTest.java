@@ -1,5 +1,7 @@
 package wc3libs.bin;
 
+import net.moonlightflower.wc3libs.app.ObjMerger;
+import net.moonlightflower.wc3libs.app.objMerge.BundledGameData;
 import net.moonlightflower.wc3libs.bin.ObjMod;
 import net.moonlightflower.wc3libs.bin.Wc3BinInputStream;
 import net.moonlightflower.wc3libs.bin.Wc3BinOutputStream;
@@ -31,6 +33,49 @@ public class ObjModCorrectnessTest {
     private static final MetaFieldId INT_FIELD = MetaFieldId.valueOf("amcs");
     private static final MetaFieldId REAL_FIELD = MetaFieldId.valueOf("aran");
     private static final MetaFieldId STRING_FIELD = MetaFieldId.valueOf("anam");
+
+    @Test
+    public void copyingAnObjectFilePreservesRepeatedRecordsInFileOrder() throws Exception {
+        var format = ObjMod.EncodingFormat.OBJ_0x2;
+        W3A.Abil first = new W3A.Abil(OBJ_ID, null);
+        first.set(INT_FIELD, War3Int.valueOf(11));
+        W3A.Abil second = new W3A.Abil(OBJ_ID, null);
+        second.set(REAL_FIELD, War3Real.valueOf(12));
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (var stream = new Wc3BinOutputStream(bytes)) {
+            stream.writeInt32(format.getVersion());
+            stream.writeInt32(2);
+            first.write(stream, format);
+            second.write(stream, format);
+            stream.writeInt32(0);
+        }
+
+        try (var stream = new Wc3BinInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+            W3A parsed = new W3A(stream);
+            Assert.assertEquals(parsed.getObjsList().size(), 2);
+            Assert.assertEquals(write(parsed.copy(), format), bytes.toByteArray());
+
+            ObjMerger merger = new ObjMerger(BundledGameData.custom());
+            merger.add(parsed);
+            ObjMerger.Result result = merger.merge();
+            Assert.assertEquals(result.getFiles().get(W3A.GAME_PATH.toString()), bytes.toByteArray());
+            Assert.assertFalse(result.getRemovedFiles().contains(W3A.GAME_PATH.toString()));
+        }
+    }
+
+    @Test
+    public void mergingIndividualObjectsPreservesInterleavedWrites() {
+        W3A.Abil source = new W3A.Abil(OBJ_ID, null);
+        source.addMod(new ObjMod.Obj.Mod(INT_FIELD, War3Int.valueOf(1)));
+        source.addMod(new ObjMod.Obj.Mod(REAL_FIELD, War3Real.valueOf(2)));
+        source.addMod(new ObjMod.Obj.Mod(INT_FIELD, War3Int.valueOf(3)));
+        W3A.Abil target = new W3A.Abil(OBJ_ID, null);
+        target.merge(source);
+        Assert.assertEquals(target.getMods().stream().map(ObjMod.Obj.Mod::getId).toList(),
+            List.of(INT_FIELD, REAL_FIELD, INT_FIELD));
+        target.merge(target);
+        Assert.assertEquals(target.getMods().size(), 3);
+    }
 
     private W3A roundTrip(W3A source) throws Exception {
         ByteArrayOutputStream outBytes = new ByteArrayOutputStream();

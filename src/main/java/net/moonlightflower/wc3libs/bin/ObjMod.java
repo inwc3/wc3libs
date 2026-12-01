@@ -334,18 +334,13 @@ public abstract class ObjMod<ObjType extends ObjMod.Obj> implements Printable {
 		}
 		
 		public void merge(@Nonnull Obj otherObj) {
+			if (otherObj == this) return;
 			int[] otherUnknown = otherObj.getUnknown();
 			if (otherUnknown != null) setUnknown(otherUnknown);
 
-			for (Map.Entry<MetaFieldId, List<Mod>> otherModEntry : otherObj.getModsMapByField().entrySet()) {
-				MetaFieldId fieldId = otherModEntry.getKey();
-				List<Mod> otherModsList = otherModEntry.getValue();
-
-                remove(fieldId);
-                for (Mod mod : otherModsList) {
-                    addMod(mod.copy());
-                }
-			}
+			for (MetaFieldId fieldId : otherObj.getFields()) remove(fieldId);
+			// Different metadata fields can write the same game field.
+			for (Mod mod : otherObj.getMods()) addMod(mod.copy());
 		}
 		
 		private ObjId _id;
@@ -948,8 +943,17 @@ public abstract class ObjMod<ObjType extends ObjMod.Obj> implements Printable {
 	}
 	
 	public void removeObj(@Nonnull ObjType val) {
-		_objs.remove(val.getId());
-		_objsList.remove(val);
+		if (!_objsList.remove(val)) return;
+		ObjId id = val.getId();
+		if (_objs.get(id) != val) return;
+
+		for (ObjType remaining : _objsList.reversed()) {
+			if (id.equals(remaining.getId())) {
+				_objs.put(id, remaining);
+				return;
+			}
+		}
+		_objs.remove(id);
 	}
 
 	public void removeObj(@Nonnull ObjId id) {
@@ -978,20 +982,19 @@ public abstract class ObjMod<ObjType extends ObjMod.Obj> implements Printable {
 	}
 
     public void merge(@Nonnull ObjMod<ObjType> other) {
+        if (other == this) return;
         if (other.getFormat().getVersion() > getFormat().getVersion()) {
             setFormat(other.getFormat());
         }
 
-        for (Map.Entry<ObjId, ObjType> entry : other.getObjs().entrySet()) {
-            if (_objs.containsKey(entry.getKey())) {
-                ObjType obj = _objs.get(entry.getKey());
-                int[] otherUnknown = entry.getValue().getUnknown();
+        for (ObjType source : other.getObjsList()) {
+            ObjType obj = _objs.get(source.getId());
+            if (obj != null) {
+                int[] otherUnknown = source.getUnknown();
                 if (otherUnknown != null) obj.setUnknown(otherUnknown);
-                entry.getValue().getMods().forEach(mod -> obj.addMod(mod.copy()));
+                source.getMods().forEach(mod -> obj.addMod(mod.copy()));
             } else {
-                ObjType obj = entry.getValue().copy();
-
-                addObj(obj);
+                addObj(source.copy());
             }
 
         }
@@ -999,6 +1002,11 @@ public abstract class ObjMod<ObjType extends ObjMod.Obj> implements Printable {
 
 	@Nonnull
 	public abstract ObjMod<ObjType> copy();
+
+	protected final void copyObjectsTo(@Nonnull ObjMod<ObjType> target) {
+		target.setFormat(getFormat());
+		for (ObjType obj : _objsList) target.addObj(obj.copy());
+	}
 
 	@Override
 	public void print(@Nonnull Printer printer) {
@@ -1399,9 +1407,10 @@ public abstract class ObjMod<ObjType extends ObjMod.Obj> implements Printable {
     }
 
 	private void read_as_defined(@Nonnull Wc3BinInputStream stream) throws BinInputStream.StreamException {
+		long start = stream.getPos();
 		int version = stream.readInt32("version");
 		
-		stream.rewind();
+		stream.setPos(start);
 
 		EncodingFormat format = EncodingFormat.valueOf(version);
 
