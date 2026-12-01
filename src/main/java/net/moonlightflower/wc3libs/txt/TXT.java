@@ -23,6 +23,9 @@ import java.util.regex.Pattern;
  * manages txt files like UI\\WorldEditStrings.txt and parses their entries to register key->value pairings
  */
 public class TXT implements Printable {
+	private static final Pattern SECTION = Pattern.compile("^\\[(.+)\\]$");
+	private static final Pattern FIELD = Pattern.compile("([^=]+)=(.*)");
+
 	@Override
 	public void print(@Nonnull Printer printer) {
 		getDefaultSection().print(printer);
@@ -74,7 +77,7 @@ public class TXT implements Printable {
 							valS = translator.translate(valS);
 						}
 
-						if (valS.length() == 0 || valS.contains(",") || valS.contains(";")) {
+						if (valS.isEmpty() || valS.contains(",") || valS.contains(";") || valS.contains("//")) {
 							valS = "\"" + valS + "\"";
 						}
 
@@ -119,66 +122,32 @@ public class TXT implements Printable {
 				set(val, 0);
 			}
 
-			@Nullable
-			private static String dequote(@Nullable String s) {
-				if (s == null) return null;
-
-				Pattern pattern = Pattern.compile("^\"(.*)\"$");
-				
-				Matcher matcher = pattern.matcher(s);
-				
-				if (matcher.find()) {
-					s = matcher.group(1);
-				}
-				
-				return s;
-			}
-
 			@Nonnull
 			public static List<String> tokenize(@Nonnull String line) {
-				if (line.length() == 0) return new ArrayList<>();
-				
-				List<String> ret = new ArrayList<>();
-				
-				int startPos = 0;
+				List<String> values = new ArrayList<>();
+				if (line.isEmpty()) return values;
 
-				while (startPos < line.length()) {
-					if (line.charAt(startPos) == '\"') {
-						int endPos = line.indexOf('\"', startPos + 1);
-						
-						if (endPos == -1) {
-							endPos = line.length() - 1;
-						}
-
-						String val = line.substring(startPos, endPos + 1);
-						
-						val = dequote(val);
-
-						ret.add(val);
-						
-						startPos = endPos + 1;
+				StringBuilder value = new StringBuilder();
+				boolean quoted = false;
+				boolean atStart = true;
+				for (int i = 0; i < line.length(); i++) {
+					char c = line.charAt(i);
+					if (quoted && c == '"') {
+						quoted = false;
+					} else if (atStart && c == '"' && line.indexOf('"', i + 1) >= 0) {
+						quoted = true;
+					} else if (c == ',' && !quoted) {
+						values.add(value.toString());
+						value.setLength(0);
+						atStart = true;
+						continue;
 					} else {
-						if (line.charAt(startPos) == ',' && startPos > 0 && line.charAt(startPos-1) == '\"') {
-							startPos++;
-						} else {
-							int endPos = line.indexOf(',', startPos);
-
-							if (endPos == -1) {
-								endPos = line.length() - 1;
-							} else {
-								endPos = endPos - 1;
-							}
-
-							String val = (endPos < startPos) ? "" : line.substring(startPos, endPos + 1);
-
-							ret.add(val);
-
-							startPos = endPos + 2;
-						}
+						value.append(c);
 					}
+					atStart = false;
 				}
-				
-				return ret;
+				values.add(value.toString());
+				return values;
 			}
 			
 			public void setLine(@Nonnull String line) {
@@ -496,32 +465,44 @@ public class TXT implements Printable {
 		UTF8 reader = new UTF8(inStream);
 		
 		while ((line = reader.readLine()) != null) {
-			line = line.replaceAll("//.*", "");
-
-			if (line.matches("^\\s*$")) continue;
-
-			Pattern sectionPattern = Pattern.compile("^\\[(.+)\\]$");
-			
-			String lineTrimmed = line.replaceAll("\\s", "");
-			
-			Matcher sectionMatcher = sectionPattern.matcher(lineTrimmed);
+			line = stripComment(line);
+			if (line.isBlank()) continue;
+			Matcher sectionMatcher = SECTION.matcher(line.trim());
 			
 			if (sectionMatcher.matches()) {
 				TXTSectionId sectionId = TXTSectionId.valueOf(sectionMatcher.group(1));
 				
 				curSection = addSection(sectionId);
+				continue;
 			}
 			
-			Pattern valPattern = Pattern.compile("([^=]+)=(.+)");
-
-			Matcher valMatcher = valPattern.matcher(line);
+			Matcher valMatcher = FIELD.matcher(line);
 
 			if (valMatcher.matches()) {
-				//System.out.println("setline " + FieldId.valueOf(valMatcher.group(1)) + ";" + valMatcher.group(2));
-				curSection.setLine(FieldId.valueOf(valMatcher.group(1)), valMatcher.group(2));
+				FieldId id = FieldId.valueOf(valMatcher.group(1));
+				String value = valMatcher.group(2);
+				if (value.isEmpty()) {
+					curSection.set(id, War3String.valueOf(""));
+				} else {
+					curSection.setLine(id, value);
+				}
 			}
 		}
 
+	}
+
+	private static String stripComment(String line) {
+		boolean quoted = false;
+		for (int i = 0; i + 1 < line.length(); i++) {
+			char c = line.charAt(i);
+			if (c == '"') {
+				quoted = !quoted;
+			} else if (!quoted && c == '/' && line.charAt(i + 1) == '/'
+				&& (i == 0 || Character.isWhitespace(line.charAt(i - 1)))) {
+				return line.substring(0, i).stripTrailing();
+			}
+		}
+		return line;
 	}
 	
 	public void read(@Nonnull File file) throws IOException {
