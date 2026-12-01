@@ -1,6 +1,7 @@
 package net.moonlightflower.wc3libs.txt;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.io.*;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
@@ -133,6 +134,14 @@ public class UTF8 {
 		}
 
 		return new String(os.toByteArray(), StandardCharsets.UTF_8);
+	}
+
+	/** Reads complete source text as one string, retaining its original line endings and removing its leading BOM. */
+	@Nullable
+	public static String readWithoutBom(@Nonnull InputStream inStream) throws IOException {
+		String text = new String(inStream.readAllBytes(), StandardCharsets.UTF_8);
+		if (text.isEmpty()) return null;
+		return text.startsWith(BOM) ? text.substring(BOM.length()) : text;
 	}
 
 	public UTF8(@Nonnull InputStream inStream, boolean includeBOM, boolean includeLineEndings) throws IOException {
