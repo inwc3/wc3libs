@@ -1,0 +1,10 @@
+gradle.rootProject { project ->
+    project.afterEvaluate {
+        project.tasks.register("writeBenchmarkClasspath") {
+            doLast {
+                project.layout.buildDirectory.file("benchmark-classpath.txt").get().asFile.text =
+                    project.configurations.runtimeClasspath.asPath
+            }
+        }
+    }
+}

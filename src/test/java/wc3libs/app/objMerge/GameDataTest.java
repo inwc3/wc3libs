@@ -151,6 +151,18 @@ public class GameDataTest {
     }
 
     @Test
+    public void slkRoundTripKeepsEscapedQuotesAndMultilineCells() {
+        String raw = "\"one" + '\\' + "\";still quoted\r\nlast" + '\\' + '\\' + "\"";
+        byte[] source = lines("ID;PWXL;N;E", "B;X2;Y3;D0", "C;X1;Y1;K\"id\"", "C;X2;K\"text\"",
+            "C;X1;Y2;K\"one\"", "C;X2;K" + raw, "C;X1;Y3;K\"two\"", "C;X2;K\"after\"", "E");
+
+        SlkTable table = SlkTable.parse(source);
+        Assert.assertEquals(table.getRow("one").getRaw(1), raw);
+        Assert.assertEquals(table.getRow("two").get("text"), "after");
+        Assert.assertEquals(SlkTable.parse(table.toBytes()).getRow("one").getRaw(1), raw);
+    }
+
+    @Test
     public void mergedLayersCombineTablesAndProfilesButTakeOtherFilesWhole() throws Exception {
         MemoryGameData top = new MemoryGameData();
         MemoryGameData bottom = new MemoryGameData();

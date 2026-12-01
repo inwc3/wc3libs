@@ -322,33 +322,24 @@ public abstract class SLK<Self extends SLK<Self, ObjIdType, ObjType>, ObjIdType 
         _fields.entrySet().removeIf(entry -> countMap.containsKey(entry.getKey().toString()));
     }
 
-    private static class RecordPart {
-        private String _attr;
-        private DataType _val;
-
-        private RecordPart(@Nonnull String s) {
-            if (s.startsWith("X") || s.startsWith("Y") || s.startsWith("K")) {
-                _attr = s.substring(0, 1);
-
-                String valS = s.substring(1);
-
-                if (valS.startsWith("\"") && valS.endsWith("\"")) {
-                    _val = War3String.valueOf(valS.substring(1, s.length() - 2));
-                } else {
-                    Number number = parseNumber(valS);
-                    if (number instanceof Integer integer) {
-                        _val = War3Int.valueOf(integer);
-                    } else if (number instanceof Float real) {
-                        _val = War3Real.valueOf(real);
-                    } else {
-                        _val = War3String.valueOf(valS);
-                    }
-                }
-            } else {
-                _attr = s;
-                _val = null;
-            }
+    private static int parseCoordinate(String part, int fallback) {
+        try {
+            return Integer.parseInt(part, 1, part.length(), 10);
+        } catch (NumberFormatException ignored) {
+            return fallback;
         }
+    }
+
+    private static DataType parseCellValue(String part) {
+        String value = part.substring(1);
+        if (value.startsWith("\"") && value.endsWith("\"")) {
+            return War3String.valueOf(value.substring(1, value.length() - 1));
+        }
+
+        Number number = parseNumber(value);
+        if (number instanceof Integer integer) return War3Int.valueOf(integer);
+        if (number instanceof Float real) return War3Real.valueOf(real);
+        return War3String.valueOf(value);
     }
 
     @Nullable
@@ -404,18 +395,9 @@ public abstract class SLK<Self extends SLK<Self, ObjIdType, ObjType>, ObjIdType 
                 int y = 0;
 
                 for (SLKParser.RecordPartContext part : record.recordPart()) {
-                    RecordPart partData = new RecordPart(part.RECORD_PART().getText());
-
-                    if (partData._attr.equals("X")) {
-                        if (partData._val instanceof War3Int) {
-                            x = ((War3Int) partData._val).toInt();
-                        }
-                    }
-                    if (partData._attr.equals("Y")) {
-                        if (partData._val instanceof War3Int) {
-                            y = ((War3Int) partData._val).toInt();
-                        }
-                    }
+                    String field = part.RECORD_PART().getText();
+                    if (field.startsWith("X")) x = parseCoordinate(field, x);
+                    if (field.startsWith("Y")) y = parseCoordinate(field, y);
                 }
 
                 maxX = x;
@@ -429,9 +411,8 @@ public abstract class SLK<Self extends SLK<Self, ObjIdType, ObjType>, ObjIdType 
 
         DataType[][] data = new DataType[maxY][maxX];
 
-        int curX = 0;
-        int curY = 0;
-        //System.out.println("size " + rootContext.record().size());
+        int curX = 1;
+        int curY = 1;
         for (SLKParser.RecordContext record : records) {
             if (record.type.getText().equals("C")) {
                 int x = curX;
@@ -439,23 +420,12 @@ public abstract class SLK<Self extends SLK<Self, ObjIdType, ObjType>, ObjIdType 
                 DataType val = null;
 
                 for (SLKParser.RecordPartContext part : record.recordPart()) {
-                    RecordPart partData = new RecordPart(part.RECORD_PART().getText());
-
-                    if (partData._attr.equals("X") && partData._val instanceof War3Int) {
-                        x = ((War3Int) partData._val).toInt() - 1;
-                    }
-                    if (partData._attr.equals("Y") && partData._val instanceof War3Int) {
-                        y = ((War3Int) partData._val).toInt() - 1;
-                    }
-                    if (partData._attr.equals("K")) {
-                        val = partData._val;
-                    }
+                    String field = part.RECORD_PART().getText();
+                    if (field.startsWith("X")) x = parseCoordinate(field, x);
+                    if (field.startsWith("Y")) y = parseCoordinate(field, y);
+                    if (field.startsWith("K")) val = parseCellValue(field);
                 }
-                //System.out.println("set " + x + ";" + y + "->" + val);
-                if (val != null) data[y][x] = val;
-
-                if (x > maxX) maxX = x;
-                if (y > maxY) maxY = y;
+                if (val != null) data[y - 1][x - 1] = val;
 
                 curX = x;
                 curY = y;

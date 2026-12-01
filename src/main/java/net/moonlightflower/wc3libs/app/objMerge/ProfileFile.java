@@ -95,14 +95,16 @@ public final class ProfileFile {
         @Nonnull
         public String toText(@Nonnull String lineSeparator) {
             StringBuilder sb = new StringBuilder();
+            appendText(sb, lineSeparator);
+            return sb.toString();
+        }
 
+        public void appendText(@Nonnull StringBuilder sb, @Nonnull String lineSeparator) {
             sb.append('[').append(_id).append(']').append(lineSeparator);
 
             for (Entry entry : _entries.values()) {
                 sb.append(entry.getKey()).append('=').append(entry.getRawValue()).append(lineSeparator);
             }
-
-            return sb.toString();
         }
     }
 
@@ -168,7 +170,7 @@ public final class ProfileFile {
         for (Section section : _sections.values()) {
             if (sb.length() > 0) sb.append(_lineSeparator);
 
-            sb.append(section.toText(_lineSeparator));
+            section.appendText(sb, _lineSeparator);
         }
 
         return sb.toString().getBytes(StandardCharsets.UTF_8);
@@ -190,9 +192,8 @@ public final class ProfileFile {
         Section cur = null;
         int length = text.length();
 
-        for (int start = 0; start < length; ) {
+        for (int start = 0, next; start < length; start = next) {
             int end = text.indexOf('\n', start);
-            int next;
 
             if (end < 0) {
                 end = length;
@@ -203,35 +204,33 @@ public final class ProfileFile {
                 if (end > start && text.charAt(end - 1) == '\r') end--;
             }
 
-            String line = text.substring(start, end);
+            while (start < end && text.charAt(start) <= ' ') start++;
+            if (start == end || text.startsWith("//", start)) continue;
 
-            start = next;
-
-            String trimmed = line.trim();
-
-            if (trimmed.isEmpty() || trimmed.startsWith("//")) continue;
-
-            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-                String id = trimmed.substring(1, trimmed.length() - 1).trim();
-
-                cur = file._sections.computeIfAbsent(id, Section::new);
-
-                continue;
+            if (text.charAt(start) == '[') {
+                int last = end - 1;
+                while (text.charAt(last) <= ' ') last--;
+                if (text.charAt(last) == ']') {
+                    String id = text.substring(start + 1, last).trim();
+                    cur = file._sections.computeIfAbsent(id, Section::new);
+                    continue;
+                }
             }
 
-            int eq = line.indexOf('=');
+            if (cur == null) continue;
+            int eq = text.indexOf('=', start, end);
+            if (eq <= start) continue;
 
-            if (cur == null || eq <= 0) continue;
-
-            String key = line.substring(0, eq).trim();
-
-            if (key.isEmpty()) continue;
+            int keyEnd = eq;
+            while (text.charAt(keyEnd - 1) <= ' ') keyEnd--;
+            String key = text.substring(start, keyEnd);
+            String lower = key.toLowerCase(Locale.ROOT);
 
             // A key given twice keeps its first value, as the game reads it: the 3.0.1 data lists Command Aura's
             // Art and the Voidwalker's modelScale:sd twice, and the game shows the first (measured in Castle Fight).
-            if (cur.get(key) != null) continue;
-
-            cur.put(key, line.substring(eq + 1));
+            if (!cur._entries.containsKey(lower)) {
+                cur._entries.put(lower, new Entry(key, text.substring(eq + 1, end)));
+            }
         }
 
         return file;
