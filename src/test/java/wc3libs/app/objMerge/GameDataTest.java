@@ -137,6 +137,20 @@ public class GameDataTest {
     }
 
     @Test
+    public void balanceOverlaysUseTheFirstRowForADuplicateId() throws Exception {
+        String path = "Units\\UnitBalance.slk";
+        MemoryGameData bottom = new MemoryGameData();
+        MemoryGameData top = new MemoryGameData();
+        bottom.put(path, lines("ID;PWXL;N;E", "C;X1;Y1;K\"id\"", "C;X2;K\"HP\"", "C;X1;Y2;K\"hfoo\"", "C;X2;K100", "E"));
+        top.put(path, lines("ID;PWXL;N;E", "C;X1;Y1;K\"id\"", "C;X2;K\"HP\"", "C;X1;Y2;K\"hfoo\"", "C;X2;K200",
+            "C;X1;Y3;K\"hfoo\"", "C;X2;K300", "E"));
+
+        Assert.assertEquals(SlkTable.parse(top.read(path)).getRow("hfoo").get("HP"), "200");
+        SlkTable layered = SlkTable.parse(new MergedGameData(top, bottom).read(path));
+        Assert.assertEquals(layered.getRow("hfoo").get("HP"), "200");
+    }
+
+    @Test
     public void mergedLayersCombineTablesAndProfilesButTakeOtherFilesWhole() throws Exception {
         MemoryGameData top = new MemoryGameData();
         MemoryGameData bottom = new MemoryGameData();

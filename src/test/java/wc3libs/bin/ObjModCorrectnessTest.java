@@ -60,6 +60,27 @@ public class ObjModCorrectnessTest {
             ObjMerger.Result result = merger.merge();
             Assert.assertEquals(result.getFiles().get(W3A.GAME_PATH.toString()), bytes.toByteArray());
             Assert.assertFalse(result.getRemovedFiles().contains(W3A.GAME_PATH.toString()));
+
+            ObjMerger emptyFirst = new ObjMerger(BundledGameData.custom());
+            emptyFirst.add(new W3A());
+            emptyFirst.add(parsed);
+            Assert.assertEquals(emptyFirst.merge().getFiles().get(W3A.GAME_PATH.toString()), bytes.toByteArray());
+
+            W3A prefix = new W3A();
+            prefix.setFormat(format);
+            prefix.addObj(ObjId.valueOf("AHbz"), null).set(INT_FIELD, War3Int.valueOf(10));
+            ObjMerger nonemptyFirst = new ObjMerger(BundledGameData.custom());
+            nonemptyFirst.add(prefix);
+            nonemptyFirst.add(parsed);
+            byte[] residual = nonemptyFirst.merge().getFiles().get(W3A.GAME_PATH.toString());
+            Assert.assertNotNull(residual);
+            try (var mergedStream = new Wc3BinInputStream(new ByteArrayInputStream(residual))) {
+                W3A merged = new W3A(mergedStream);
+                Assert.assertEquals(merged.getObjsList().stream().map(ObjMod.Obj::getId).toList(),
+                    List.of(ObjId.valueOf("AHbz"), OBJ_ID, OBJ_ID));
+                Assert.assertEquals(merged.getObjsList().get(1).get(INT_FIELD), War3Int.valueOf(11));
+                Assert.assertEquals(merged.getObjsList().get(2).get(REAL_FIELD), War3Real.valueOf(12));
+            }
         }
     }
 

@@ -33,6 +33,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 
 public class ObjMergerTest {
     private static final String UNIT_DATA = "Units\\UnitData.slk";
@@ -312,6 +313,23 @@ public class ObjMergerTest {
         // Setting the requirement, even to nothing, changes the techtree, which no native reports: it stays too.
         Assert.assertFalse(table(result, ABILITY_DATA).containsRow("A001"));
         Assert.assertEquals(residual.getObj(ObjId.valueOf("A001")).getBaseId().toString(), "Absk");
+    }
+
+    @Test
+    public void ignoredRequirementDoesNotBypassTheInheritanceGuard() throws Exception {
+        W3A w3a = new W3A();
+        obj(w3a, "A000", "Absk", mod("anam", "Display Range"));
+        obj(w3a, "A001", "Absk", mod("anam", "Display Range"), mod("areq", ""));
+        ObjMerger merger = new ObjMerger(base());
+        merger.setIgnoredFields(Set.of("areq"));
+        merger.add(w3a);
+
+        ObjMerger.Result result = merger.merge();
+        W3A residual = residual(result, W3A.class, W3A.GAME_PATH.toString());
+        for (String id : List.of("A000", "A001")) {
+            Assert.assertNotNull(residual.getObj(ObjId.valueOf(id)), id);
+            Assert.assertFalse(table(result, ABILITY_DATA).containsRow(id), id);
+        }
     }
 
     @Test
