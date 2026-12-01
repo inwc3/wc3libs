@@ -27,6 +27,11 @@ public class W3E extends Raster<W3E.Tile> implements Boundable {
 	public int getCellSize() {
 		return CELL_SIZE;
 	}
+
+	@Override
+	protected boolean usesLowerLeftOrigin() {
+		return true;
+	}
 	
 	@Override
 	public void setSize(int cellsCount) {

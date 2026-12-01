@@ -108,10 +108,24 @@ public abstract class Raster<T> implements Boundable {
 
 	@Nonnull
 	public Coords2DI worldToLocalCoords(@Nonnull Coords2DF pos) {
-		int x = (int) ((pos.getX().toFloat() - getCenterX()) / getCellSize() + getWidth() / 2F);
-		int y = (int) ((pos.getY().toFloat() - getCenterY()) / getCellSize() + getHeight() / 2F);
+		int x = (int) java.lang.Math.floor((pos.getX().toFloat() - gridOriginX(_bounds)) / getCellSize());
+		int y = (int) java.lang.Math.floor((pos.getY().toFloat() - gridOriginY(_bounds)) / getCellSize());
 
 		return new Coords2DI(x, y);
+	}
+
+	protected boolean usesLowerLeftOrigin() {
+		return false;
+	}
+
+	private double gridOriginX(Bounds bounds) {
+		double x = bounds.getCenter().getX().toFloat();
+		return usesLowerLeftOrigin() ? x : x - bounds.getSize().getWidth() * (getCellSize() / 2.0);
+	}
+
+	private double gridOriginY(Bounds bounds) {
+		double y = bounds.getCenter().getY().toFloat();
+		return usesLowerLeftOrigin() ? y : y - bounds.getSize().getHeight() * (getCellSize() / 2.0);
 	}
 	
 	public T getByPos(@Nonnull Coords2DF pos) {
@@ -158,18 +172,18 @@ public abstract class Raster<T> implements Boundable {
 
 	private void forEachOverlappingRow(@Nonnull Bounds source, @Nonnull OverlappingRow row) {
 		Size sourceSize = source.getSize();
-		int offsetX = java.lang.Math.round((source.getCenter().getX().toFloat() - getCenterX()) / getCellSize()
-			+ (getWidth() - sourceSize.getWidth()) / 2F);
-		int offsetY = java.lang.Math.round((source.getCenter().getY().toFloat() - getCenterY()) / getCellSize()
-			+ (getHeight() - sourceSize.getHeight()) / 2F);
-		int startX = java.lang.Math.max(0, offsetX);
-		int endX = (int) java.lang.Math.min(getWidth(), (long) offsetX + sourceSize.getWidth());
+		long offsetX = java.lang.Math.round((gridOriginX(source) - gridOriginX(_bounds)) / getCellSize());
+		long offsetY = java.lang.Math.round((gridOriginY(source) - gridOriginY(_bounds)) / getCellSize());
+		if (offsetX <= -sourceSize.getWidth() || offsetX >= getWidth()
+			|| offsetY <= -sourceSize.getHeight() || offsetY >= getHeight()) return;
+		int startX = (int) java.lang.Math.max(0, offsetX);
+		int endX = (int) java.lang.Math.min(getWidth(), offsetX + sourceSize.getWidth());
 		if (startX >= endX) return;
 
-		int startY = java.lang.Math.max(0, offsetY);
-		int endY = (int) java.lang.Math.min(getHeight(), (long) offsetY + sourceSize.getHeight());
+		int startY = (int) java.lang.Math.max(0, offsetY);
+		int endY = (int) java.lang.Math.min(getHeight(), offsetY + sourceSize.getHeight());
 		for (int y = startY; y < endY; y++) {
-			row.accept(getIndexByXY(startX, y), (y - offsetY) * sourceSize.getWidth() + startX - offsetX,
+			row.accept(getIndexByXY(startX, y), (y - (int) offsetY) * sourceSize.getWidth() + startX - (int) offsetX,
 				endX - startX);
 		}
 	}

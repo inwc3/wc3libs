@@ -67,12 +67,13 @@ public class TxtsTest extends Wc3LibTest {
     @Test
     public void preservesEmptyValuesAndSlashesInsideQuotedFields() throws Exception {
         String input = """
-            [Values]
+            [Values]//attached section comment
             Empty=
             Url="https://example.test/a,b"
             Items=left,,right,
             Note="text // belongs to the value" // actual comment
             Quote=He wrote "ok"
+            Speed=270//attached value comment
             """;
         TXT txt = new TXT(new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)));
         ByteArrayOutputStream rewritten = new ByteArrayOutputStream();
@@ -86,6 +87,7 @@ public class TxtsTest extends Wc3LibTest {
                 List.of("left", "", "right", ""));
             assertEquals(section.getField(FieldId.valueOf("Note")).get().toString(), "text // belongs to the value");
             assertEquals(section.getField(FieldId.valueOf("Quote")).get().toString(), "He wrote \"ok\"");
+            assertEquals(section.getField(FieldId.valueOf("Speed")).get().toString(), "270");
         }
     }
 }

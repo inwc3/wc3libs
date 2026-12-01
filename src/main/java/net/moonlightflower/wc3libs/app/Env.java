@@ -7,6 +7,8 @@ import net.moonlightflower.wc3libs.bin.app.W3E;
 import net.moonlightflower.wc3libs.bin.app.WPM;
 import net.moonlightflower.wc3libs.dataTypes.app.Bounds;
 import net.moonlightflower.wc3libs.dataTypes.app.Coords2DF;
+import net.moonlightflower.wc3libs.misc.PathMap;
+import net.moonlightflower.wc3libs.misc.Size;
 import net.moonlightflower.wc3libs.port.JMpqPort;
 import net.moonlightflower.wc3libs.port.MpqPort;
 
@@ -53,9 +55,21 @@ public class Env {
     }
 
     public void setBounds(@Nonnull Bounds val) {
-        _shd.setBounds(val, true);
+        Bounds cellBounds = pathingBounds(val);
+        _shd.setBounds(cellBounds, true);
         _w3e.setBounds(val, true, true);
-        _wpm.getPathMap().setBounds(val, true, true);
+        _wpm.getPathMap().setBounds(cellBounds, true, true);
+    }
+
+    private static Bounds pathingBounds(Bounds terrain) {
+        int cellsPerTile = W3E.CELL_SIZE / PathMap.CELL_SIZE;
+        int width = Math.max(0, terrain.getSize().getWidth() - 1) * cellsPerTile;
+        int height = Math.max(0, terrain.getSize().getHeight() - 1) * cellsPerTile;
+        // W3E stores tile vertices and their lower-left origin. Both cell grids cover the tiles between them.
+        Coords2DF origin = terrain.getCenter();
+        return new Bounds(new Size(width, height), new Coords2DF(
+            origin.getX().toFloat() + width * (PathMap.CELL_SIZE / 2F),
+            origin.getY().toFloat() + height * (PathMap.CELL_SIZE / 2F)));
     }
 
     public boolean getShadow(@Nonnull Coords2DF pos) {
@@ -73,12 +87,23 @@ public class Env {
         _w3e = w3e;
         _wpm = wpm;
 
-//        _shd.setBounds(_w3e.getBounds().scale(4), true);
-//        _wpm.setBounds(_w3e.getBounds().scale(4), true, true);
+        Bounds cellBounds = pathingBounds(w3e.getBounds());
+        PathMap pathing = wpm.getPathMap();
+        if (pathing.getSize().equals(cellBounds.getSize())) {
+            pathing.setBounds(cellBounds, true, false);
+        }
+        // SHD only stores a flat array, so it takes its shape from the terrain.
+        if (shd.getShadowMap().size() == cellBounds.getSize().getArea()) {
+            shd.getShadowMap().setBounds(cellBounds, true, false);
+        }
     }
 
     public Env(@Nonnull Bounds bounds) {
-        this(new W3E(bounds), new SHD(bounds), new WPM(bounds), new MMP());
+        this(bounds, pathingBounds(bounds));
+    }
+
+    private Env(Bounds terrain, Bounds cells) {
+        this(new W3E(terrain), new SHD(cells), new WPM(cells), new MMP());
     }
 
     public static Env ofMapFile(File map) throws Exception {

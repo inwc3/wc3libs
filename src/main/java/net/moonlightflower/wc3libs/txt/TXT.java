@@ -497,8 +497,7 @@ public class TXT implements Printable {
 			char c = line.charAt(i);
 			if (c == '"') {
 				quoted = !quoted;
-			} else if (!quoted && c == '/' && line.charAt(i + 1) == '/'
-				&& (i == 0 || Character.isWhitespace(line.charAt(i - 1)))) {
+			} else if (!quoted && c == '/' && line.charAt(i + 1) == '/') {
 				return line.substring(0, i).stripTrailing();
 			}
 		}
